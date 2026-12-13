@@ -516,7 +516,7 @@ func (s *Searcher) fuse(p query.Parsed, opts Options, vector []fileCand, lexical
 			continue
 		}
 		if p.Time != nil {
-			mt := time.Unix(0, file.MtimeNS)
+			mt := fileTime(file)
 			switch {
 			case p.Time.Contains(mt):
 				f.score *= s.cfg.Search.TimeBoost
@@ -593,14 +593,21 @@ func (s *Searcher) bestChunk(f *store.File, hit *chunkHit) *store.Chunk {
 	return nil
 }
 
+func fileTime(f *store.File) time.Time {
+	if f.ExifTimeNS > 0 {
+		return time.Unix(0, f.ExifTimeNS)
+	}
+	return time.Unix(0, f.MtimeNS)
+}
+
 func (s *Searcher) allowed(f *store.File, p query.Parsed, opts Options) bool {
 	if f == nil || f.Status != "ok" {
 		return false
 	}
-	if opts.After != nil && time.Unix(0, f.MtimeNS).Before(*opts.After) {
+	if opts.After != nil && fileTime(f).Before(*opts.After) {
 		return false
 	}
-	if opts.Before != nil && !time.Unix(0, f.MtimeNS).Before(*opts.Before) {
+	if opts.Before != nil && !fileTime(f).Before(*opts.Before) {
 		return false
 	}
 	if len(opts.Kinds) > 0 && !containsKind(opts.Kinds, f.Kind) {

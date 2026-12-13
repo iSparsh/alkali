@@ -45,6 +45,16 @@ func ExtractWithPlan(ctx context.Context, src Source, plan Plan, cfg *config.Con
 		return emitNameOnly(src, sink)
 	}
 	switch src.Kind {
+	case store.KindPDF:
+		if ok, err := tryPDFInspector(ctx, src, plan, cfg, sink); ok || err != nil {
+			return err
+		}
+	case store.KindDoc, store.KindSheet, store.KindSlide:
+		if ok, err := tryAnyDoc(ctx, src, plan, cfg, sink); ok || err != nil {
+			return err
+		}
+	}
+	switch src.Kind {
 	case store.KindText, store.KindCode:
 		return extractPlain(ctx, src, plan, cfg, sink)
 	case store.KindPDF:

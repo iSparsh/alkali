@@ -39,6 +39,8 @@ type Part struct {
 	Page      int    // 1-based PDF page / slide / sheet index
 	StartMS   int64  // audio/video position
 	EndMS     int64
+	// ExifTimeNS is the photo capture time when known.
+	ExifTimeNS int64
 }
 
 // Sink receives parts in order. Returning an error aborts the file.

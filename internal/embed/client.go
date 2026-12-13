@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sparsh/alkali/internal/vecstore"
@@ -30,18 +31,27 @@ type Client struct {
 
 // NewClient returns a client for baseURL (e.g. http://127.0.0.1:18080).
 func NewClient(baseURL string, dim int) *Client {
+	return NewClientWithConcurrency(baseURL, dim, 1)
+}
+
+// NewClientWithConcurrency allows up to n simultaneous requests. This should
+// match llama-server's --parallel slots; higher values need more VRAM.
+func NewClientWithConcurrency(baseURL string, dim, n int) *Client {
+	if n < 1 {
+		n = 1
+	}
 	return &Client{
 		baseURL: strings.TrimRight(baseURL, "/"),
 		http: &http.Client{
 			Timeout: 10 * time.Minute,
 			Transport: &http.Transport{
-				MaxIdleConns:        4,
-				MaxIdleConnsPerHost: 4,
+				MaxIdleConns:        n + 2,
+				MaxIdleConnsPerHost: n + 2,
 				IdleConnTimeout:     90 * time.Second,
 			},
 		},
 		dim: dim,
-		sem: make(chan struct{}, 1),
+		sem: make(chan struct{}, n),
 	}
 }
 
@@ -93,18 +103,31 @@ func (c *Client) EmbedTexts(ctx context.Context, inputs []string) ([][]float32, 
 	if len(inputs) == 0 {
 		return nil, nil
 	}
-	out := make([][]float32, 0, len(inputs))
-	for _, batch := range batchTexts(inputs, 8, 1800) {
-		vecs, err := c.do(ctx, request{Input: batch, EncodingFormat: "float"})
-		if err != nil {
-			return nil, err
-		}
-		if len(vecs) != len(batch) {
-			return nil, fmt.Errorf("embed: asked for %d vectors, got %d", len(batch), len(vecs))
-		}
-		out = append(out, vecs...)
+	batches := batchTexts(inputs, 8, 1800)
+	out := make([][][]float32, len(batches))
+	errs := make([]error, len(batches))
+	var wg sync.WaitGroup
+	for i, batch := range batches {
+		wg.Add(1)
+		go func(i int, batch []string) {
+			defer wg.Done()
+			vecs, err := c.do(ctx, request{Input: batch, EncodingFormat: "float"})
+			if err == nil && len(vecs) != len(batch) {
+				err = fmt.Errorf("embed: asked for %d vectors, got %d", len(batch), len(vecs))
+			}
+			errs[i] = err
+			out[i] = vecs
+		}(i, batch)
 	}
-	return out, nil
+	wg.Wait()
+	var result [][]float32
+	for i, vecs := range out {
+		if errs[i] != nil {
+			return nil, errs[i]
+		}
+		result = append(result, vecs...)
+	}
+	return result, nil
 }
 
 // EmbedText embeds one text input.

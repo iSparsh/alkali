@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rwcarlsen/goexif/exif"
+
 	"github.com/sparsh/alkali/internal/config"
 	"github.com/sparsh/alkali/internal/util"
 )
@@ -27,6 +29,11 @@ func extractImage(ctx context.Context, src Source, plan Plan, cfg *config.Config
 	}
 	if err != nil {
 		return err
+	}
+	if meta, taken := exifMetadata(src.Path); meta != "" {
+		if err := sink(Part{Modality: ModalityText, Text: meta, ExifTimeNS: taken}); err != nil {
+			return err
+		}
 	}
 	if err := sink(Part{Modality: ModalityImage, Image: b, ImageMIME: mime}); err != nil {
 		return err
@@ -139,6 +146,43 @@ func emitOCRText(src Source, cfg *config.Config, text string, page int, sink Sin
 		}
 	}
 	return nil
+}
+
+// exifMetadata returns a compact searchable metadata line and capture time.
+// It only reads the header; unsupported images simply return empty.
+func exifMetadata(path string) (string, int64) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", 0
+	}
+	defer f.Close()
+	x, err := exif.Decode(f)
+	if err != nil {
+		return "", 0
+	}
+	var parts []string
+	var taken int64
+	if t, err := x.DateTime(); err == nil && !t.IsZero() {
+		parts = append(parts, "taken "+t.Format("2006-01-02 15:04"))
+		taken = t.UnixNano()
+	}
+	for _, tag := range []struct {
+		name string
+		key  exif.FieldName
+	}{{"camera make", exif.Make}, {"camera model", exif.Model}} {
+		if v, err := x.Get(tag.key); err == nil {
+			if s := strings.TrimSpace(v.String()); s != "" {
+				parts = append(parts, tag.name+" "+s)
+			}
+		}
+	}
+	if lat, lon, err := x.LatLong(); err == nil {
+		parts = append(parts, fmt.Sprintf("GPS %.6f,%.6f", lat, lon))
+	}
+	if len(parts) == 0 {
+		return "", taken
+	}
+	return "Photo metadata: " + strings.Join(parts, "; "), taken
 }
 
 // prepareImage returns JPEG/PNG bytes the model can decode, plus a temporary

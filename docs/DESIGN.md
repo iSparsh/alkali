@@ -60,7 +60,12 @@ and vectors from different quantizations are close but not identical. A corpus
 must be indexed and queried with the same weights. Q8_0 keeps one artifact for
 text and media and avoids a quality variable that is hard to measure.
 
-## 4. Serving: llama.cpp, not Strata
+## 4. Serving: global llama.cpp
+
+Alkali uses the system `llama`/`llama-server`; it does not vendor a clone.
+`parallel` controls server slots and client concurrency (default 2).
+`low_priority` wraps the server in nice; VRAM itself is not preemptible, so
+lower `parallel`/`gpu_layers` if the GPU is busy.
 
 `llama-server` has upstream `gemma-embedding2` support (llama.cpp PR #30054),
 including `--mmproj`, `/v1/embeddings` with image/audio content parts, and mean

@@ -84,6 +84,21 @@ CLI (`llama serve`) or a standalone `llama-server`. The upstream
 content parts can be used by setting `model.host`, `model.port`, and
 `model.auto_start = false`.
 
+### External document engines
+
+When installed, two MIT-licensed Firecrawl tools become the default document
+readers (native fallback otherwise):
+
+- **[anydoc](https://github.com/firecrawl/anydoc)** for DOCX/PPTX/XLSX/ODT/RTF/
+  EPUB/CSV: one clean Markdown output, tables/notes/equations; ~4–15 ms/doc.
+- **[pdf-inspector](https://github.com/firecrawl/pdf-inspector)** for PDFs:
+  text/scanned classification, reading order, tables, Markdown; ~0.1–4 s/doc.
+  Scanned or mixed pages still go through our raster + Tesseract + vision path.
+
+Install with `scripts/install-engines.sh` (npm + cargo). Alkali detects
+`anydoc`, `pdf2md` and `detect-pdf` on `PATH`; set `[extract]` paths explicitly
+if they live elsewhere.
+
 ### Content policy: code, large files, summaries
 
 Alkali is deliberately conservative about what it puts in the semantic index:
@@ -222,6 +237,7 @@ sudo apt install build-essential cmake git golang poppler-utils ffmpeg tesseract
 ```sh
 git clone <this repo> alkali && cd alkali
 scripts/setup-llama.sh          # uses a global llama; --build only if absent
+scripts/install-engines.sh      # optional anydoc + pdf-inspector (MIT)
 go build -o bin/alkali ./cmd/alkali
 bin/alkali init                 # writes ~/.config/alkali/config.toml
 bin/alkali model install        # 825 MiB model + OCR data
@@ -353,15 +369,19 @@ The generated config is at `~/.config/alkali/config.toml`; see
 | `index.skip_locked` | `true` | Office lock files (`~$…`), swap files, sibling lock markers. |
 | `index.pdf_ocr` | `true` | OCR rasterized PDF pages (scans, image-only pages). |
 | `index.ocr` | `true` | Tesseract text from images. |
-| `index.ocr_images` | `true` | Set false for visual-only images (much faster first pass). |
+| `index.ocr_images` | `false` | OCR every image? Off by default; visual vectors + EXIF only. |
 | `index.ocr_min_confidence` | 55 | Drop low-confidence OCR (handwriting, blur). |
 | `candidate.source` | `auto` | `auto` = dsearch ∪ walk; also `dsearch` or `walk`. |
 | `model.dim` | `768` | MRL: 128/256/512/768. Rebuild with `--full` to change. |
+| `model.parallel` | `2` | llama-server slots and embedding request concurrency. |
+| `model.low_priority` | `true` | Run llama-server under nice so foreground work wins. |
 | `model.image_max_tokens` | 280 | Vision budget 70–1120; raise for diagrams/pages. |
 | `model.port` | `18080` | Avoids the common 8080. |
 | `search.chunk_top_k` | 200 | Chunk candidates before file aggregation. |
 | `search.rrf_k` | 60 | Reciprocal-rank-fusion constant. |
 | `search.lexical_weight` | 0.65 | dsearch channel weight. |
+| `extract.office_engine` | `auto` | anydoc when installed, native fallback. |
+| `extract.pdf_engine` | `auto` | pdf-inspector when installed, Poppler fallback. |
 
 ---
 

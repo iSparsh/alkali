@@ -19,6 +19,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/sparsh/alkali/internal/config"
+	"github.com/sparsh/alkali/internal/util"
 )
 
 // Server manages a llama-server child process dedicated to embeddings.
@@ -170,7 +171,13 @@ func (s *Server) start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command(s.cfg.Model.Binary, args...)
+	binary := s.cfg.Model.Binary
+	var cmd *exec.Cmd
+	if s.cfg.Model.LowPriority && util.HasBinary("nice") {
+		cmd = exec.Command("nice", append([]string{"-n", "19", binary}, args...)...)
+	} else {
+		cmd = exec.Command(binary, args...)
+	}
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

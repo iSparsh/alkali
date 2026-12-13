@@ -27,6 +27,7 @@ type Config struct {
 	Index     IndexConfig     `toml:"index"`
 	Candidate CandidateConfig `toml:"candidate"`
 	Model     ModelConfig     `toml:"model"`
+	Extract   ExtractConfig   `toml:"extract"`
 	Chunk     ChunkConfig     `toml:"chunk"`
 	Search    SearchConfig    `toml:"search"`
 	Dsearch   DsearchConfig   `toml:"dsearch"`
@@ -107,8 +108,7 @@ type CandidateConfig struct {
 	DsearchMetastore string `toml:"dsearch_metastore"`
 }
 
-type ModelConfig struct {
-	// Binary is the llama-server executable.
+type ModelConfig struct { // Binary is the llama-server executable.
 	Binary string `toml:"binary"`
 	// TextModel is the EmbeddingGemma 2 GGUF.
 	TextModel string `toml:"text_model"`
@@ -124,8 +124,11 @@ type ModelConfig struct {
 	// Batch and UBatch are llama.cpp batch sizes.
 	Batch  int `toml:"batch"`
 	UBatch int `toml:"ubatch"`
-	// Parallel request slots. Keep 1 for embeddings; the client also queues.
+	// Parallel request slots; match client concurrency.
 	Parallel int `toml:"parallel"`
+	// LowPriority starts llama-server under nice/ionice so indexing does not
+	// starve foreground work. It does not make VRAM preemptible.
+	LowPriority bool `toml:"low_priority"`
 	// ImageMaxTokens is passed as --image-max-tokens (70..1120). Higher values
 	// preserve more visual detail for diagrams/pages at extra cost.
 	ImageMaxTokens int `toml:"image_max_tokens"`
@@ -137,6 +140,17 @@ type ModelConfig struct {
 	StartupTimeout int `toml:"startup_timeout"`
 	// ExtraArgs are appended to the llama-server command line.
 	ExtraArgs []string `toml:"extra_args"`
+}
+
+type ExtractConfig struct {
+	// OfficeEngine: auto, anydoc, or native.
+	OfficeEngine string `toml:"office_engine"`
+	// PDFEngine: auto, pdf-inspector, or poppler.
+	PDFEngine string `toml:"pdf_engine"`
+	// AnyDocBinary and PDFInspectorBinary allow explicit paths.
+	AnyDocBinary       string `toml:"anydoc_binary"`
+	PDFInspectorBinary string `toml:"pdf_inspector_binary"`
+	PDFDetectBinary    string `toml:"pdf_detect_binary"`
 }
 
 type ChunkConfig struct {
@@ -267,12 +281,19 @@ func Default() *Config {
 			OCR:              true,
 			OCRLanguages:     "eng",
 			OCRMinConfidence: 55,
-			OCRImages:        true,
+			OCRImages:        false,
 			WatchInterval:    "5m",
 		},
 		Candidate: CandidateConfig{
 			Source:           "auto",
 			DsearchMetastore: defaultDsearchMetastore(),
+		},
+		Extract: ExtractConfig{
+			OfficeEngine:       "auto",
+			PDFEngine:          "auto",
+			AnyDocBinary:       findTool("anydoc", []string{"~/.npm-global/bin/anydoc", "~/.local/bin/anydoc"}),
+			PDFInspectorBinary: findTool("pdf2md", []string{"~/.cargo/bin/pdf2md", "~/.local/bin/pdf2md"}),
+			PDFDetectBinary:    findTool("detect-pdf", []string{"~/.cargo/bin/detect-pdf", "~/.local/bin/detect-pdf"}),
 		},
 		Model: ModelConfig{
 			Binary:         llama,
@@ -284,7 +305,8 @@ func Default() *Config {
 			Context:        8192,
 			Batch:          2048,
 			UBatch:         2048,
-			Parallel:       1,
+			Parallel:       2,
+			LowPriority:    true,
 			ImageMaxTokens: 280,
 			Dim:            EmbeddingDim,
 			AutoStart:      true,
@@ -334,6 +356,24 @@ func (c *Config) normalize() {
 		c.Index.Roots[i] = ExpandPath(r)
 	}
 	c.Model.Binary = ExpandPath(c.Model.Binary)
+	c.Extract.AnyDocBinary = ExpandPath(c.Extract.AnyDocBinary)
+	c.Extract.PDFInspectorBinary = ExpandPath(c.Extract.PDFInspectorBinary)
+	c.Extract.PDFDetectBinary = ExpandPath(c.Extract.PDFDetectBinary)
+	if c.Extract.OfficeEngine == "" {
+		c.Extract.OfficeEngine = "auto"
+	}
+	if c.Extract.PDFEngine == "" {
+		c.Extract.PDFEngine = "auto"
+	}
+	if c.Extract.AnyDocBinary == "" {
+		c.Extract.AnyDocBinary = "anydoc"
+	}
+	if c.Extract.PDFInspectorBinary == "" {
+		c.Extract.PDFInspectorBinary = "pdf2md"
+	}
+	if c.Extract.PDFDetectBinary == "" {
+		c.Extract.PDFDetectBinary = "detect-pdf"
+	}
 	c.Model.TextModel = ExpandPath(c.Model.TextModel)
 	c.Model.MMProj = ExpandPath(c.Model.MMProj)
 	c.Candidate.DsearchMetastore = ExpandPath(c.Candidate.DsearchMetastore)
@@ -519,6 +559,19 @@ func defaultDsearchMetastore() string {
 		return filepath.Join(x, "danksearch", "meta.db")
 	}
 	return filepath.Join(homeDir(), ".cache", "danksearch", "meta.db")
+}
+
+func findTool(name string, candidates []string) string {
+	if p, err := execLookPath(name); err == nil {
+		return p
+	}
+	for _, c := range candidates {
+		p := ExpandPath(c)
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			return p
+		}
+	}
+	return name
 }
 
 func findLlamaServer() string {

@@ -233,7 +233,7 @@ func Run(ctx context.Context, cfg *config.Config, opts Options, out io.Writer) (
 	if err := server.Ensure(ctx); err != nil {
 		return nil, err
 	}
-	client := embed.NewClient(cfg.EmbeddingURL(), cfg.Model.Dim)
+	client := embed.NewClientWithConcurrency(cfg.EmbeddingURL(), cfg.Model.Dim, max(1, cfg.Model.Parallel))
 	writer, err := vecstore.OpenWriter(cfg.VectorPath(), cfg.Model.Dim)
 	if err != nil {
 		return nil, fmt.Errorf("%w (try --full to rebuild the vector file)", err)
@@ -331,6 +331,9 @@ func (ix *indexer) process(ctx context.Context, src extract.Source) error {
 	var pending []pendingPart
 
 	insertAt := func(part extract.Part, off int64) error {
+		if part.ExifTimeNS > 0 {
+			file.ExifTimeNS = part.ExifTimeNS
+		}
 		text := ""
 		if part.Modality == extract.ModalityText {
 			text = part.Text
@@ -348,6 +351,9 @@ func (ix *indexer) process(ctx context.Context, src extract.Source) error {
 	}
 
 	insertNew := func(part extract.Part, vec []float32, key string) error {
+		if part.ExifTimeNS > 0 {
+			file.ExifTimeNS = part.ExifTimeNS
+		}
 		off, err := ix.writer.Append(vec)
 		if err != nil {
 			return err

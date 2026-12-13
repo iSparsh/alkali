@@ -72,6 +72,9 @@ func newDoctorCmd() *cobra.Command {
 			for _, b := range []string{"pdftotext", "pdftoppm", "ffmpeg", "ffprobe"} {
 				add(b, util.HasBinary(b), lookup(b), "install poppler-utils / ffmpeg")
 			}
+			add("anydoc", util.HasBinary(cfg.Extract.AnyDocBinary), cfg.Extract.AnyDocBinary, "optional; run scripts/install-engines.sh")
+			add("pdf2md", util.HasBinary(cfg.Extract.PDFInspectorBinary), cfg.Extract.PDFInspectorBinary, "optional; run scripts/install-engines.sh")
+			add("detect-pdf", util.HasBinary(cfg.Extract.PDFDetectBinary), cfg.Extract.PDFDetectBinary, "optional; run scripts/install-engines.sh")
 			add("tesseract", util.HasBinary("tesseract"), lookup("tesseract"), "optional; needed for screenshot text")
 			ds := util.HasBinary(cfg.Dsearch.Binary)
 			add("dsearch", ds, cfg.Dsearch.Binary, "optional but recommended for exact-word search")

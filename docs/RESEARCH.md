@@ -139,3 +139,23 @@ but need an eval comparison before becoming defaults.
 - Strata can serve the same model through an OpenAI-compatible endpoint, but the
   multimodal content-part behaviour must be verified for the installed version.
   Alkali's client is provider-agnostic at the HTTP level.
+
+## Firecrawl extraction engines (examined 2026)
+
+- **pdf-inspector** — <https://github.com/firecrawl/pdf-inspector>
+  - Rust, MIT, local. Classifies text/scanned/image/mixed in ~10–50 ms, returns
+    per-page OCR routing, extracts positioned text, multi-column order, tables
+    and Markdown, optional local PP-OCRv6.
+  - Local tests: ECE 12 pages 114 ms; 86-page financial report 3.87 s; 60-page
+    tax form 686 ms; Trefethen 371-page glyph-broken book correctly identified
+    as `image_based` in 244 ms; handwritten Math 521 scan as `scanned`.
+- **anydoc** — <https://github.com/firecrawl/anydoc>
+  - Rust, MIT, local. Converts doc/docx/ppt/pptx/xls/xlsx/odt/ods/odp/rtf/epub/
+    csv/pdf to GitHub-flavored Markdown; tables, notes, equations, assets.
+  - Local tests: DOCX 13 ms, XLSX 15 ms, CSV 6 ms; ECE PDF 78 ms; financial PDF
+    3.6 s; scanned PDF returns `NeedsOcr`.
+  - No local OCR; its hosted OCR sends files to Firecrawl. Alkali uses it only
+    for text/office extraction and keeps scans local.
+- **Default policy**: `extract.office_engine=auto` uses anydoc; `pdf_engine=auto`
+  uses pdf2md/detect-pdf when there are no OCR pages, otherwise Poppler + raster
+  + Tesseract. Native readers are always the fallback.

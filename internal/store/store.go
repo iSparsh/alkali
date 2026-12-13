@@ -47,6 +47,7 @@ type File struct {
 	ExtractMS  int64
 	EmbedMS    int64
 	Reused     int
+	ExifTimeNS int64
 }
 
 // Chunk points at one vector and the location it came from.
@@ -119,7 +120,8 @@ func migrate(db *sql.DB) error {
 			reason TEXT NOT NULL DEFAULT '',
 			extract_ms INTEGER NOT NULL DEFAULT 0,
 			embed_ms INTEGER NOT NULL DEFAULT 0,
-			reused INTEGER NOT NULL DEFAULT 0
+			reused INTEGER NOT NULL DEFAULT 0,
+			exif_time_ns INTEGER NOT NULL DEFAULT 0
 		)`,
 		`CREATE INDEX IF NOT EXISTS files_mtime ON files(mtime_ns)`,
 		`CREATE INDEX IF NOT EXISTS files_kind ON files(kind)`,
@@ -157,6 +159,7 @@ func migrate(db *sql.DB) error {
 		{"extract_ms", "INTEGER NOT NULL DEFAULT 0"},
 		{"embed_ms", "INTEGER NOT NULL DEFAULT 0"},
 		{"reused", "INTEGER NOT NULL DEFAULT 0"},
+		{"exif_time_ns", "INTEGER NOT NULL DEFAULT 0"},
 	} {
 		if err := ensureColumn(db, "files", col.name, col.def); err != nil {
 			return err
@@ -222,10 +225,10 @@ func (d *DB) SQL() *sql.DB { return d.sql }
 
 // FileByPath returns a file row, or nil when absent.
 func (d *DB) FileByPath(path string) (*File, error) {
-	row := d.sql.QueryRow(`SELECT id,path,size,mtime_ns,ext,kind,title,indexed_at,chunk_count,status,error,plan,reason,extract_ms,embed_ms,reused FROM files WHERE path=?`, path)
+	row := d.sql.QueryRow(`SELECT id,path,size,mtime_ns,ext,kind,title,indexed_at,chunk_count,status,error,plan,reason,extract_ms,embed_ms,reused,exif_time_ns FROM files WHERE path=?`, path)
 	var f File
 	err := row.Scan(&f.ID, &f.Path, &f.Size, &f.MtimeNS, &f.Ext, &f.Kind, &f.Title, &f.IndexedAt, &f.ChunkCount, &f.Status, &f.Error,
-		&f.Plan, &f.Reason, &f.ExtractMS, &f.EmbedMS, &f.Reused)
+		&f.Plan, &f.Reason, &f.ExtractMS, &f.EmbedMS, &f.Reused, &f.ExifTimeNS)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -244,18 +247,18 @@ func (d *DB) UpsertFile(f *File) (int64, error) {
 		return 0, err
 	}
 	if errors.Is(err, sql.ErrNoRows) {
-		res, err := d.sql.Exec(`INSERT INTO files(path,size,mtime_ns,ext,kind,title,indexed_at,chunk_count,status,error,plan,reason,extract_ms,embed_ms,reused)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		res, err := d.sql.Exec(`INSERT INTO files(path,size,mtime_ns,ext,kind,title,indexed_at,chunk_count,status,error,plan,reason,extract_ms,embed_ms,reused,exif_time_ns)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			f.Path, f.Size, f.MtimeNS, f.Ext, f.Kind, f.Title, f.IndexedAt, f.ChunkCount, f.Status, f.Error,
-			f.Plan, f.Reason, f.ExtractMS, f.EmbedMS, f.Reused)
+			f.Plan, f.Reason, f.ExtractMS, f.EmbedMS, f.Reused, f.ExifTimeNS)
 		if err != nil {
 			return 0, err
 		}
 		return res.LastInsertId()
 	}
-	_, err = d.sql.Exec(`UPDATE files SET size=?,mtime_ns=?,ext=?,kind=?,title=?,indexed_at=?,chunk_count=?,status=?,error=?,plan=?,reason=?,extract_ms=?,embed_ms=?,reused=? WHERE id=?`,
+	_, err = d.sql.Exec(`UPDATE files SET size=?,mtime_ns=?,ext=?,kind=?,title=?,indexed_at=?,chunk_count=?,status=?,error=?,plan=?,reason=?,extract_ms=?,embed_ms=?,reused=?,exif_time_ns=? WHERE id=?`,
 		f.Size, f.MtimeNS, f.Ext, f.Kind, f.Title, f.IndexedAt, f.ChunkCount, f.Status, f.Error,
-		f.Plan, f.Reason, f.ExtractMS, f.EmbedMS, f.Reused, id)
+		f.Plan, f.Reason, f.ExtractMS, f.EmbedMS, f.Reused, f.ExifTimeNS, id)
 	return id, err
 }
 
@@ -358,7 +361,7 @@ func (d *DB) FileStates() (map[string]FileState, error) {
 
 // LoadFiles returns all file rows keyed by id.
 func (d *DB) LoadFiles() (map[int64]*File, error) {
-	rows, err := d.sql.Query(`SELECT id,path,size,mtime_ns,ext,kind,title,indexed_at,chunk_count,status,error,plan,reason,extract_ms,embed_ms,reused FROM files`)
+	rows, err := d.sql.Query(`SELECT id,path,size,mtime_ns,ext,kind,title,indexed_at,chunk_count,status,error,plan,reason,extract_ms,embed_ms,reused,exif_time_ns FROM files`)
 	if err != nil {
 		return nil, err
 	}
@@ -367,7 +370,7 @@ func (d *DB) LoadFiles() (map[int64]*File, error) {
 	for rows.Next() {
 		var f File
 		if err := rows.Scan(&f.ID, &f.Path, &f.Size, &f.MtimeNS, &f.Ext, &f.Kind, &f.Title, &f.IndexedAt, &f.ChunkCount, &f.Status, &f.Error,
-			&f.Plan, &f.Reason, &f.ExtractMS, &f.EmbedMS, &f.Reused); err != nil {
+			&f.Plan, &f.Reason, &f.ExtractMS, &f.EmbedMS, &f.Reused, &f.ExifTimeNS); err != nil {
 			return nil, err
 		}
 		cp := f
