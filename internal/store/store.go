@@ -465,6 +465,25 @@ type Stats struct {
 	DBBytes       int64            `json:"db_bytes"`
 }
 
+// ExtCounts returns indexed file counts by extension.
+func (d *DB) ExtCounts() (map[string]int64, error) {
+	rows, err := d.sql.Query(`SELECT ext,count(*) FROM files GROUP BY ext`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int64{}
+	for rows.Next() {
+		var ext string
+		var n int64
+		if err := rows.Scan(&ext, &n); err != nil {
+			return nil, err
+		}
+		out[ext] = n
+	}
+	return out, rows.Err()
+}
+
 // Stats computes counts.
 func (d *DB) Stats(vectorPath string) (*Stats, error) {
 	s := &Stats{Kinds: map[string]int64{}, Plans: map[string]int64{}}

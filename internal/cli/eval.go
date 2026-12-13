@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/sparsh/alkali/internal/core"
 	"github.com/sparsh/alkali/internal/search"
 )
 
@@ -66,7 +67,7 @@ func newEvalCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			s, err := search.Open(cfg)
+			s, err := core.New(cfg).OpenSearch()
 			if err != nil {
 				return err
 			}

@@ -278,7 +278,7 @@ alkali index                     # incremental scan
 alkali index --full              # wipe and rebuild (also compacts vectors)
 alkali index --ext .pdf,.docx    # subset, useful for a first pass
 alkali index --dry-run --json    # see counts before work
-alkali watch             # rescan on an interval
+alkali watch                     # rescan on an interval
 
 alkali search "diffusion final report"
 alkali search "dog on a beach" --type image
@@ -294,6 +294,7 @@ alkali lint                      # capped files, errors, metadata-only, dedup ra
 alkali eval --queries queries.json --failures
 
 alkali server start|stop|status   # start is explicit and stays running
+alkali serve                      # local HTTP/JSON API on 127.0.0.1:18081
 alkali model install|status
 ```
 
@@ -306,6 +307,38 @@ when the command finishes (`model.auto_stop = true`). A server you started with
 repeated searches.
 `alkali search --debug` prints the parsed query, the resolved time window,
 channel ranks, and per-stage timings.
+
+### HTTP API
+
+`alkali serve` exposes the same core to a GUI or another client:
+
+```sh
+alkali serve --addr 127.0.0.1:18081
+# The command prints the exact token path; normally:
+token=$(cat "$XDG_RUNTIME_DIR/alkali/api-token")
+
+curl -H "Authorization: Bearer $token" http://127.0.0.1:18081/v1/health
+curl -H "Authorization: Bearer $token" http://127.0.0.1:18081/v1/status
+
+curl -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+  -d '{"query":"last year tax return","limit":10}' \
+  http://127.0.0.1:18081/v1/search
+
+curl -H "Authorization: Bearer $token" \
+  "http://127.0.0.1:18081/v1/preview?path=$HOME/Documents/tax.pdf"
+
+curl -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+  -d '{"full":false,"source":"auto"}' \
+  http://127.0.0.1:18081/v1/index
+```
+
+Endpoints: `GET /v1/health`, `/v1/status`, `/v1/preview`, `/v1/folders`,
+`/v1/types`, `/v1/jobs/{id}`, `/v1/jobs/{id}/events` (SSE);
+`POST /v1/search`, `/v1/index`, `/v1/jobs/{id}/cancel`.
+
+The API binds loopback by default, requires a bearer token (written with mode
+0600 under the runtime directory), and keeps one warm searcher/server for the
+life of `alkali serve`. `--no-auth` is available for local development only.
 
 ---
 

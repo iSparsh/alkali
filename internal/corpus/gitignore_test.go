@@ -1,6 +1,7 @@
 package corpus
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -37,7 +38,7 @@ func TestRespectsGitignore(t *testing.T) {
 	}
 	cfg := testCfg(root)
 	cfg.Index.RespectGitignore = true
-	got, err := Discover(cfg, "walk")
+	got, err := Discover(context.Background(), cfg, "walk", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

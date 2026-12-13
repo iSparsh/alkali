@@ -47,6 +47,9 @@ type Options struct {
 	// KeepServer leaves a server started for this run running. Watch uses it
 	// so a long-running watcher does not reload the model every tick.
 	KeepServer bool
+	// Candidates is an optional external candidate source, such as dsearch's
+	// metastore. Nil means filesystem walk only.
+	Candidates corpus.PathLister
 	// Progress receives throttled ingestion snapshots. It may be nil.
 	Progress func(ProgressInfo)
 }
@@ -89,7 +92,7 @@ func Run(ctx context.Context, cfg *config.Config, opts Options, out io.Writer) (
 	if len(opts.Roots) > 0 {
 		cfg.Index.Roots = opts.Roots
 	}
-	files, err := corpus.Discover(cfg, opts.Source)
+	files, err := corpus.Discover(ctx, cfg, opts.Source, opts.Candidates)
 	if err != nil {
 		return nil, err
 	}

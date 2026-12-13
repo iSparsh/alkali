@@ -5,10 +5,8 @@ package search
 import (
 	"container/heap"
 	"context"
-	"encoding/json"
 	"fmt"
 	"math"
-	"os/exec"
 	"runtime"
 	"sort"
 	"strings"
@@ -22,6 +20,12 @@ import (
 	"github.com/sparsh/alkali/internal/store"
 	"github.com/sparsh/alkali/internal/vecstore"
 )
+
+// LexicalSearcher is an optional exact-word channel, usually dsearch. The core
+// search path works without it.
+type LexicalSearcher interface {
+	Search(ctx context.Context, query string, limit int, fuzzy bool) ([]string, error)
+}
 
 // Options are explicit filters from the CLI/API. Unlike hints parsed from the
 // query, these are hard filters.
@@ -76,13 +80,19 @@ type Searcher struct {
 	byPath map[string]int64
 	client *embed.Client
 
+	lexical LexicalSearcher
+
 	serverMu      sync.Mutex
 	server        *embed.Server
 	serverStarted bool
 }
 
-// Open loads metadata and maps the vector file.
-func Open(cfg *config.Config) (*Searcher, error) {
+// Open loads metadata and maps the vector file with no lexical channel.
+func Open(cfg *config.Config) (*Searcher, error) { return OpenWith(cfg, nil) }
+
+// OpenWith loads metadata and maps the vector file, injecting an optional
+// lexical channel (dsearch or another adapter).
+func OpenWith(cfg *config.Config, lexical LexicalSearcher) (*Searcher, error) {
 	db, err := store.Open(cfg.DBPath())
 	if err != nil {
 		return nil, err
@@ -112,7 +122,8 @@ func Open(cfg *config.Config) (*Searcher, error) {
 	}
 	return &Searcher{
 		cfg: cfg, db: db, reader: reader, chunks: chunks, files: files, byPath: byPath,
-		client: embed.NewClient(cfg.EmbeddingURL(), cfg.Model.Dim),
+		client:  embed.NewClient(cfg.EmbeddingURL(), cfg.Model.Dim),
+		lexical: lexical,
 	}, nil
 }
 
@@ -379,16 +390,16 @@ func (s *Searcher) aggregate(hits []chunkHit) []fileCand {
 
 func (s *Searcher) lexicalCandidates(ctx context.Context, p query.Parsed, opts Options) ([]string, string) {
 	q := strings.TrimSpace(p.LexicalText())
-	if q == "" {
+	if q == "" || s.lexical == nil {
 		return nil, ""
 	}
-	paths, err := s.runDsearch(ctx, q, 150, false)
+	paths, err := s.lexical.Search(ctx, q, 150, false)
 	if err != nil {
 		return nil, "keyword search unavailable: " + err.Error()
 	}
 	if len(paths) == 0 {
 		// Typos are common; one fuzzy retry is cheap and local.
-		if fuzzy, ferr := s.runDsearch(ctx, q, 150, true); ferr == nil {
+		if fuzzy, ferr := s.lexical.Search(ctx, q, 150, true); ferr == nil {
 			paths = fuzzy
 		}
 	}
@@ -406,41 +417,6 @@ func (s *Searcher) lexicalCandidates(ctx context.Context, p query.Parsed, opts O
 		out = append(out, path)
 	}
 	return out, ""
-}
-
-func (s *Searcher) runDsearch(ctx context.Context, q string, limit int, fuzzy bool) ([]string, error) {
-	bin := s.cfg.Dsearch.Binary
-	if bin == "" {
-		bin = "dsearch"
-	}
-	timeout := time.Duration(s.cfg.Dsearch.TimeoutMS) * time.Millisecond
-	if timeout <= 0 {
-		timeout = 4 * time.Second
-	}
-	cctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	args := []string{"search", q, "--json", "--limit", fmt.Sprintf("%d", limit)}
-	if fuzzy {
-		args = append(args, "--fuzzy")
-	}
-	cmd := exec.CommandContext(cctx, bin, args...)
-	out, err := cmd.Output()
-	if err != nil {
-		return nil, err
-	}
-	var r struct {
-		Hits []struct {
-			ID string `json:"id"`
-		} `json:"hits"`
-	}
-	if err := json.Unmarshal(out, &r); err != nil {
-		return nil, err
-	}
-	paths := make([]string, 0, len(r.Hits))
-	for _, h := range r.Hits {
-		paths = append(paths, h.ID)
-	}
-	return paths, nil
 }
 
 func (s *Searcher) filenameCandidates(p query.Parsed, opts Options) []fileCand {

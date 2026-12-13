@@ -1,9 +1,10 @@
-// Package corpus finds the files Alkali should index. dsearch's metastore is
-// the default source so both tools agree on what "the files on this system"
-// means; a bounded filesystem walk is the fallback.
+// Package corpus finds the files Alkali should index. It owns the filesystem
+// walk and the ingestion policy. An optional PathLister can add external
+// candidates, usually dsearch's metastore; the core never imports dsearch.
 package corpus
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -11,9 +12,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"time"
-
-	bolt "go.etcd.io/bbolt"
 
 	"github.com/sparsh/alkali/internal/config"
 	"github.com/sparsh/alkali/internal/extract"
@@ -21,15 +19,23 @@ import (
 	"github.com/sparsh/alkali/internal/store"
 )
 
+// PathLister is an optional external candidate source, usually dsearch's
+// metastore. The core walks the filesystem itself, so a nil PathLister is
+// valid and means "walk only".
+type PathLister interface {
+	Paths(ctx context.Context, keep func(string) bool) ([]string, error)
+}
+
 // Discover returns files under the configured roots, filtered and with fresh
-// stat information. The returned slice is sorted by path.
-func Discover(cfg *config.Config, source string) ([]extract.Source, error) {
+// stat information. The returned slice is sorted by path. ds is optional; when
+// nil, dsearch is unavailable and only the filesystem walk is used.
+func Discover(ctx context.Context, cfg *config.Config, source string, ds PathLister) ([]extract.Source, error) {
 	if source == "" {
 		source = cfg.Candidate.Source
 	}
 	switch source {
 	case "dsearch":
-		paths, err := dsearchPaths(cfg)
+		paths, err := dsearchPaths(ctx, cfg, ds)
 		if err != nil {
 			return nil, err
 		}
@@ -38,7 +44,7 @@ func Discover(cfg *config.Config, source string) ([]extract.Source, error) {
 		}
 		return buildSources(cfg, filterGitIgnored(cfg, paths)), nil
 	case "walk":
-		paths, err := walkPaths(cfg)
+		paths, err := walkPaths(ctx, cfg)
 		if err != nil {
 			return nil, err
 		}
@@ -47,12 +53,12 @@ func Discover(cfg *config.Config, source string) ([]extract.Source, error) {
 		// Union: dsearch's list (respecting its exclusions) plus a fresh
 		// bounded walk, so files added since dsearch last synced still appear.
 		seen := map[string]struct{}{}
-		if paths, err := dsearchPaths(cfg); err == nil {
+		if paths, err := dsearchPaths(ctx, cfg, ds); err == nil {
 			for p := range filterGitIgnored(cfg, paths) {
 				seen[p] = struct{}{}
 			}
 		}
-		if paths, err := walkPaths(cfg); err == nil {
+		if paths, err := walkPaths(ctx, cfg); err == nil {
 			for p := range paths {
 				seen[p] = struct{}{}
 			}
@@ -66,38 +72,24 @@ func Discover(cfg *config.Config, source string) ([]extract.Source, error) {
 	}
 }
 
-func dsearchPaths(cfg *config.Config) (map[string]struct{}, error) {
-	path := cfg.Candidate.DsearchMetastore
-	if path == "" {
-		return nil, errors.New("dsearch metastore path is empty")
+func dsearchPaths(ctx context.Context, cfg *config.Config, ds PathLister) (map[string]struct{}, error) {
+	if ds == nil {
+		return nil, errors.New("dsearch source is not configured")
 	}
-	db, err := bolt.Open(path, 0o444, &bolt.Options{ReadOnly: true, Timeout: 2 * time.Second})
-	if err != nil {
-		return nil, err
-	}
-	defer db.Close()
-	seen := map[string]struct{}{}
-	err = db.View(func(tx *bolt.Tx) error {
-		b := tx.Bucket([]byte("files"))
-		if b == nil {
-			return errors.New("dsearch metastore has no files bucket")
-		}
-		return b.ForEach(func(k, _ []byte) error {
-			p := string(k)
-			if !underRoots(p, cfg.Index.Roots) || excluded(cfg, p) {
-				return nil
-			}
-			seen[p] = struct{}{}
-			return nil
-		})
+	paths, err := ds.Paths(ctx, func(p string) bool {
+		return underRoots(p, cfg.Index.Roots) && !excluded(cfg, p)
 	})
 	if err != nil {
 		return nil, err
 	}
+	seen := make(map[string]struct{}, len(paths))
+	for _, p := range paths {
+		seen[p] = struct{}{}
+	}
 	return seen, nil
 }
 
-func walkPaths(cfg *config.Config) (map[string]struct{}, error) {
+func walkPaths(ctx context.Context, cfg *config.Config) (map[string]struct{}, error) {
 	seen := map[string]struct{}{}
 	for _, root := range cfg.Index.Roots {
 		root = filepath.Clean(root)
@@ -109,6 +101,9 @@ func walkPaths(cfg *config.Config) (map[string]struct{}, error) {
 			continue
 		}
 		err = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+			if cerr := ctx.Err(); cerr != nil {
+				return cerr
+			}
 			if err != nil {
 				return nil // unreadable subtree: keep going
 			}

@@ -1,6 +1,7 @@
 package corpus
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -25,7 +26,7 @@ func TestCodeIsSkippedByDefault(t *testing.T) {
 	cfg.Index.Roots = []string{root}
 	cfg.Index.DataDir = filepath.Join(root, ".alkali")
 	cfg.Index.SkipHidden = true
-	got, err := Discover(cfg, "walk")
+	got, err := Discover(context.Background(), cfg, "walk", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +35,7 @@ func TestCodeIsSkippedByDefault(t *testing.T) {
 	}
 
 	cfg.Index.IndexCode = true
-	got, err = Discover(cfg, "walk")
+	got, err = Discover(context.Background(), cfg, "walk", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

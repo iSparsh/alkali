@@ -21,7 +21,27 @@ piece is meaning and multimodality, not another file walker.
 Non-goals for this phase: UI, cloud sync, collaborative search, modifying or
 uploading files, replacing dsearch.
 
-## 2. Requirements
+## 2. Core and adapters
+
+The domain pipeline (policy, extraction, chunking, embedding orchestration,
+fusion, storage) lives in `internal/{config,corpus,extract,index,query,search,
+store,vecstore}`. External systems sit behind narrow adapters:
+
+| Adapter | Package | Used for |
+|---|---|---|
+| dsearch metastore + CLI | `internal/dsearch` | candidate paths and lexical hits |
+| llama.cpp server/client | `internal/embed` | model lifecycle and embeddings |
+| CLI | `internal/cli` | flags, prompts, terminal output |
+| HTTP/JSON | `internal/api` | GUI/API transport |
+
+`internal/core` is the composition root: it constructs the adapters and
+exposes `Index`, `OpenSearch`, `Search`, and `Status`. CLI and API call the
+Engine, not the adapters. This keeps dsearch/bbolt/subprocess details out of
+the indexing and search packages and leaves a clean seam for extracting the
+core later. Filesystem walking remains core because it is the fallback source,
+not an external service.
+
+## 3. Requirements
 
 | Requirement | Consequence |
 |---|---|
@@ -33,7 +53,7 @@ uploading files, replacing dsearch.
 | Handles arbitrary home directories | explicit ingestion policy, budgets, observability |
 | Reproducible and debuggable | deterministic parser, stored plans, `inspect`/`lint` |
 
-## 3. Why one multimodal embedding space
+## 4. Why one multimodal embedding space
 
 The alternative is a pipeline: OCR/captioning/ASR → text embedding. That
 introduces three failure surfaces and loses non-textual similarity (a photo of a
@@ -60,7 +80,7 @@ and vectors from different quantizations are close but not identical. A corpus
 must be indexed and queried with the same weights. Q8_0 keeps one artifact for
 text and media and avoids a quality variable that is hard to measure.
 
-## 4. Serving: global llama.cpp
+## 5. Serving: global llama.cpp
 
 Alkali uses the system `llama`/`llama-server`; it does not vendor a clone.
 `parallel` controls server slots and client concurrency (default 0, auto from
@@ -86,7 +106,7 @@ port = 9931
 If that server does not accept image/audio content parts, text search still
 works; media parts will fail per-part and be counted in `skipped_parts`.
 
-## 5. Index shape
+## 6. Index shape
 
 ### 5.1 SQLite + flat vectors
 
@@ -126,7 +146,7 @@ parallelized across cores with per-worker top-k heaps and a merge. A small
 per-file cap (4 chunks) prevents one long document from filling the candidate
 pool.
 
-## 6. Ingestion policy
+## 7. Ingestion policy
 
 Arbitrary file-size caps are a poor primitive: they silently discard the end of
 a document and cannot explain themselves. Alkali chooses a **representation
@@ -256,7 +276,7 @@ applies to images, frames and audio windows.
   both by what it shows and by exact strings in it.
 - OCR language data is downloaded once to `~/.local/share/alkali/tessdata`.
 
-## 7. Query understanding
+## 8. Query understanding
 
 The parser is deterministic (regex + date arithmetic), not an LLM:
 
@@ -272,7 +292,7 @@ modified in 2026. The resolved year is appended to the semantic query so the
 document content containing "2025" also ranks higher. Explicit `--after` /
 `--before` are hard filters.
 
-## 8. Fusion
+## 9. Fusion
 
 Three channels produce file-level ranks:
 
@@ -293,7 +313,7 @@ Reciprocal-rank fusion (`k=60`) combines them. Then:
 RRF was chosen over score normalization because the channels have incomparable
 score scales. Weights are config values, not hard-coded.
 
-## 9. Evaluation
+## 10. Evaluation
 
 `alkali eval` takes a JSON query set and reports recall@1/5/10, MRR and p50/p95
 latency. The development set on 502 real files / 7,434 chunks scored:
@@ -321,7 +341,7 @@ A future improvement is paired bootstrap confidence intervals for A/B
 comparisons; 10 queries is enough to catch regressions, not to prove a 1-point
 gain.
 
-## 10. Failure modes and observability
+## 11. Failure modes and observability
 
 Known failure modes and the intended response:
 
@@ -339,7 +359,7 @@ model files and server health. `alkali lint` surfaces capped files, errors,
 metadata-only files and dedup ratio. Every file row stores extract/embed
 timings, so slow formats are visible.
 
-## 11. Alternatives considered
+## 12. Alternatives considered
 
 - **File-walk only, no dsearch**: simpler, but duplicates the user's existing
   index and loses the Bleve keyword channel.
@@ -356,7 +376,7 @@ timings, so slow formats are visible.
 - **Semantic chunking**: evidence is mixed; cost is model-dependent boundaries
   and per-sentence embeddings. Revisit with an eval that shows a recall gain.
 
-## 12. Scale path
+## 13. Scale path
 
 - 0–1M chunks: current exact SIMD scan.
 - 1M–10M: int8/binary quantization + two-stage scan (coarse int8, rescore
@@ -365,7 +385,7 @@ timings, so slow formats are visible.
   and optional transcript/ASR sidecar for exact audio text.
 - Multiple machines: export the SQLite + vector file; there is no server state.
 
-## 13. Open questions
+## 14. Open questions
 
 - Does a small reranker improve top-1 enough to justify the extra VRAM/latency?
 - Is 1,200 chars the best chunk size for this model, or 2,000–3,000 (the model

@@ -40,6 +40,7 @@ func Execute() error {
 	root.AddCommand(
 		newInitCmd(),
 		newSetupCmd(),
+		newServeCmd(),
 		newIndexCmd(),
 		newSearchCmd(),
 		newStatusCmd(),

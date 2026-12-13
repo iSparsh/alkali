@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/sparsh/alkali/internal/config"
+	"github.com/sparsh/alkali/internal/core"
 	"github.com/sparsh/alkali/internal/embed"
 	"github.com/sparsh/alkali/internal/index"
 )
@@ -76,7 +77,7 @@ func runOnboard(cmd *cobra.Command, force bool) error {
 		fmt.Fprintln(out)
 		fmt.Fprintln(out, "Indexing. Ctrl-C is safe; the next run resumes.")
 		fmt.Fprintln(out)
-		stats, err := index.Run(cmd.Context(), cfg, index.Options{Progress: progressRenderer(cmd.OutOrStdout())}, cmd.ErrOrStderr())
+		stats, err := core.New(cfg).Index(cmd.Context(), index.Options{Progress: progressRenderer(cmd.OutOrStdout())}, cmd.ErrOrStderr())
 		if err != nil {
 			return err
 		}

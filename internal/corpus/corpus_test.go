@@ -1,12 +1,10 @@
 package corpus
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
-
-	bolt "go.etcd.io/bbolt"
 
 	"github.com/sparsh/alkali/internal/config"
 )
@@ -39,7 +37,7 @@ func TestDiscoverWalk(t *testing.T) {
 		}
 	}
 	cfg := testCfg(root)
-	got, err := Discover(cfg, "walk")
+	got, err := Discover(context.Background(), cfg, "walk", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +61,7 @@ func TestDiscoverWalk(t *testing.T) {
 
 	// Code is opt-in.
 	cfg.Index.IndexCode = true
-	got, err = Discover(cfg, "walk")
+	got, err = Discover(context.Background(), cfg, "walk", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,34 +80,26 @@ func TestDiscoverDsearch(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	meta := filepath.Join(root, "meta.db")
-	db, err := bolt.Open(meta, 0o600, &bolt.Options{Timeout: time.Second})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Update(func(tx *bolt.Tx) error {
-		bk, err := tx.CreateBucketIfNotExists([]byte("files"))
-		if err != nil {
-			return err
-		}
-		for _, p := range []string{a, b, outside} {
-			if err := bk.Put([]byte(p), make([]byte, 16)); err != nil {
-				return err
-			}
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	db.Close()
 
 	cfg := testCfg(root)
-	cfg.Candidate.DsearchMetastore = meta
-	got, err := Discover(cfg, "dsearch")
+	cfg.Candidate.DsearchMetastore = "fake"
+	got, err := Discover(context.Background(), cfg, "dsearch", fakePaths{a, b, outside})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(got) != 2 {
 		t.Fatalf("got %d files: %+v", len(got), got)
 	}
+}
+
+type fakePaths []string
+
+func (f fakePaths) Paths(_ context.Context, keep func(string) bool) ([]string, error) {
+	var out []string
+	for _, p := range f {
+		if keep == nil || keep(p) {
+			out = append(out, p)
+		}
+	}
+	return out, nil
 }

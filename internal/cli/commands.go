@@ -2,7 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -10,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/sparsh/alkali/internal/config"
+	"github.com/sparsh/alkali/internal/core"
 	"github.com/sparsh/alkali/internal/embed"
 	"github.com/sparsh/alkali/internal/index"
 	"github.com/sparsh/alkali/internal/query"
@@ -92,7 +92,7 @@ func newIndexCmd() *cobra.Command {
 					}
 				}
 			}
-			stats, err := index.Run(cmd.Context(), cfg, opts, cmd.ErrOrStderr())
+			stats, err := core.New(cfg).Index(cmd.Context(), opts, cmd.ErrOrStderr())
 			if err != nil {
 				return err
 			}
@@ -140,7 +140,7 @@ func newSearchCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			s, err := search.Open(cfg)
+			s, err := core.New(cfg).OpenSearch()
 			if err != nil {
 				return err
 			}
@@ -198,27 +198,7 @@ func newStatusCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			type out struct {
-				Config  string                  `json:"config"`
-				DataDir string                  `json:"data_dir"`
-				Roots   []string                `json:"roots"`
-				Index   *store.Stats            `json:"index,omitempty"`
-				Models  []embed.ModelFileStatus `json:"models"`
-				Server  embed.Status            `json:"server"`
-				Dsearch string                  `json:"dsearch_metastore"`
-			}
-			o := out{
-				Config: cfg.Path, DataDir: cfg.Index.DataDir, Roots: cfg.Index.Roots,
-				Models:  embed.CheckModels(cfg),
-				Server:  embed.NewServer(cfg).Status(cmd.Context()),
-				Dsearch: cfg.Candidate.DsearchMetastore,
-			}
-			if _, err := os.Stat(cfg.DBPath()); err == nil {
-				if db, err := store.Open(cfg.DBPath()); err == nil {
-					o.Index, _ = db.Stats(cfg.VectorPath())
-					db.Close()
-				}
-			}
+			o := core.New(cfg).Status(cmd.Context())
 			if jsonOut {
 				return printJSON(o)
 			}
@@ -393,6 +373,7 @@ func newWatchCmd() *cobra.Command {
 			if interval <= 0 {
 				interval = 5 * time.Minute
 			}
+			engine := core.New(cfg)
 			server := embed.NewServer(cfg)
 			wasRunning := server.Status(cmd.Context()).Running
 			if !wasRunning && cfg.Model.AutoStop {
@@ -405,7 +386,7 @@ func newWatchCmd() *cobra.Command {
 			}
 			fmt.Printf("Watching every %s (Ctrl-C to stop)\n", interval)
 			run := func() {
-				stats, err := index.Run(cmd.Context(), cfg, index.Options{KeepServer: true}, cmd.ErrOrStderr())
+				stats, err := engine.Index(cmd.Context(), index.Options{KeepServer: true}, cmd.ErrOrStderr())
 				if err != nil {
 					fmt.Fprintf(cmd.ErrOrStderr(), "index: %v\n", err)
 					return
