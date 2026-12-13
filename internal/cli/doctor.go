@@ -76,6 +76,8 @@ func newDoctorCmd() *cobra.Command {
 			add("pdf2md", util.HasBinary(cfg.Extract.PDFInspectorBinary), cfg.Extract.PDFInspectorBinary, "optional; run scripts/install-engines.sh")
 			add("detect-pdf", util.HasBinary(cfg.Extract.PDFDetectBinary), cfg.Extract.PDFDetectBinary, "optional; run scripts/install-engines.sh")
 			add("tesseract", util.HasBinary("tesseract"), lookup("tesseract"), "optional; needed for screenshot text")
+			add("quickshell", util.HasBinary("quickshell"), lookup("quickshell"), "optional; needed for 'alkali gui'")
+			add("xdg-open", util.HasBinary("xdg-open"), lookup("xdg-open"), "optional; GUI Open button")
 			ds := util.HasBinary(cfg.Dsearch.Binary)
 			add("dsearch", ds, cfg.Dsearch.Binary, "optional but recommended for exact-word search")
 			if _, err := os.Stat(cfg.Candidate.DsearchMetastore); err == nil {
