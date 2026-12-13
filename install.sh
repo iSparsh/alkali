@@ -331,7 +331,8 @@ pkg_name() {
     ca) echo "ca-certificates" ;;
     poppler)
       case "$PM" in pacman) echo "poppler" ;; *) echo "poppler-utils" ;; esac ;;
-    ffmpeg) echo "ffmpeg" ;;
+    ffmpeg)
+      case "$PM" in dnf) echo "ffmpeg-free" ;; *) echo "ffmpeg" ;; esac ;;
     tesseract)
       case "$PM" in
         pacman) echo "tesseract tesseract-data-eng" ;;
@@ -583,6 +584,15 @@ go_version_ok() {
 
 build_alkali() {
   local go_bin src
+  if [ "$DRY_RUN" = 1 ]; then
+    if [ -f "$PWD/go.mod" ] && [ -f "$PWD/cmd/alkali/main.go" ]; then
+      SRC_DIR="$PWD"
+    else
+      SRC_DIR="$TMP_DIR/src/alkali"
+    fi
+    say "  + CGO_ENABLED=0 go build -trimpath -o $TMP_DIR/alkali ./cmd/alkali"
+    return 0
+  fi
   go_bin="$(command -v go 2>/dev/null || true)"
   if [ -z "$go_bin" ]; then die "Go 1.26+ is required"; fi
   if ! go_version_ok "$go_bin"; then
