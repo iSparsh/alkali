@@ -514,7 +514,8 @@ install_llama() {
   fi
   local script="$SRC_DIR/scripts/setup-llama.sh"
   [ -x "$script" ] || die "missing $script"
-  if ! LLAMA_SRC="${LLAMA_SRC:-$DATA_DIR/src/llama.cpp}" JOBS="${JOBS:-$(nproc 2>/dev/null || echo 4)}" "$script" --build; then
+  LLAMA_SRC="${LLAMA_SRC:-$DATA_DIR/src/llama.cpp}"
+  if ! LLAMA_SRC="$LLAMA_SRC" JOBS="${JOBS:-$(nproc 2>/dev/null || echo 4)}" "$script" --build; then
     warn "llama.cpp build failed"
     LLAMA_MISSING=1
     return 1
@@ -764,7 +765,7 @@ maybe_index() {
     return 0
   fi
   local rc=0
-  if [ -f "$CONFIG_FILE" ]; then
+  if [ -f "$CONFIG_FILE" ] && grep -q '^onboarded = true' "$CONFIG_FILE"; then
     "$BIN_DIR/alkali" index || rc=$?
   else
     ALKALI_ROOTS="$HOME" "$BIN_DIR/alkali" </dev/null || rc=$?
