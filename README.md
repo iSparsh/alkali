@@ -294,7 +294,9 @@ Optional:
 | `gum` | used only by `install.sh` for prompts |
 
 `install.sh` installs the required packages with the system package manager and
-only downloads a temporary `gum` if one is missing.
+only downloads a temporary `gum` if one is missing. See
+[`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md) for the full audit and fallback
+chain.
 
 ### Manual build
 

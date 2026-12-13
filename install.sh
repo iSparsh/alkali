@@ -62,6 +62,9 @@ FAILED=0
 INDEXED=0
 MODEL_MISSING=0
 LLAMA_MISSING=0
+CONFIG_CREATED=0
+BINARY_INSTALLED=0
+ROLLED_BACK=0
 
 TTY_FD=0
 if [ -c /dev/tty ] && ( : </dev/tty ) 2>/dev/null; then
@@ -631,6 +634,7 @@ install_alkali() {
     ok "Backed up existing binary to $BACKUP_BIN"
   fi
   run install -Dm755 "$TMP_DIR/alkali" "$existing"
+  BINARY_INSTALLED=1
   ok "Installed $existing"
   case ":$PATH:" in
     *":$BIN_DIR:"*) ;;
@@ -646,6 +650,7 @@ configure_llama() {
     return 0
   fi
   run "$BIN_DIR/alkali" init --llama "$LLAMA_BIN" --root "$HOME"
+  CONFIG_CREATED=1
 }
 
 model_ready() {
@@ -812,6 +817,21 @@ write_manifest() {
   ok "Wrote install manifest: $DATA_DIR/install.tsv"
 }
 
+rollback_install() {
+  [ "$BINARY_INSTALLED" = 1 ] || return 0
+  warn "Rolling back the partial install"
+  if [ -n "$BACKUP_BIN" ] && [ -x "$BACKUP_BIN" ]; then
+    run mv "$BACKUP_BIN" "$BIN_DIR/alkali"
+  else
+    run rm -f "$BIN_DIR/alkali"
+  fi
+  if [ "$CONFIG_CREATED" = 1 ]; then
+    run rm -f "$CONFIG_FILE"
+    rmdir "$CONFIG_DIR" 2>/dev/null || true
+  fi
+  ROLLED_BACK=1
+}
+
 summary() {
   header "Summary"
   say "  Binary:   $BIN_DIR/alkali"
@@ -827,6 +847,10 @@ summary() {
   fi
   if [ "$GUM_INSTALLED" = 1 ]; then say "  gum:      $BIN_DIR/gum"; fi
   say ""
+  if [ "$ROLLED_BACK" = 1 ]; then
+    say "  ${C_YELLOW}Installation rolled back; no Alkali binary/config was left behind.${C_RESET}"
+    say "  Re-run the installer after resolving the missing step."
+  fi
   if [ "$FAILED" = 1 ]; then
     say "  ${C_YELLOW}Required step missing:${C_RESET}"
     if [ "$LLAMA_MISSING" = 1 ]; then
@@ -866,7 +890,7 @@ main() {
 
   if ! install_llama; then
     FAILED=1
-    write_manifest || true
+    rollback_install
     summary
     exit 1
   fi
@@ -875,7 +899,8 @@ main() {
   install_quickshell
 
   if ! install_models; then
-    write_manifest || true
+    FAILED=1
+    rollback_install
     summary
     exit 1
   fi
