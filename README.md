@@ -14,6 +14,8 @@ images, audio and video, and fuses it with the keyword index that
 [dsearch](https://github.com/duxlabs-dev/dux-search) already maintains. The
 CLI, HTTP API and Quickshell window are separate clients.
 
+See [`CHANGELOG.md`](CHANGELOG.md) for release notes.
+
 **Status:** working core (Linux). Text, PDF, image, OCR, audio and video paths
 are implemented, tested, and measured on a real home directory. The CLI, local
 HTTP API, and a Quickshell search/preview window are working.
