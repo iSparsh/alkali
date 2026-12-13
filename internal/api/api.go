@@ -59,7 +59,7 @@ func New(eng *core.Engine, opts Options) *Server {
 	ctx, cancel := context.WithCancel(context.Background())
 	version := opts.Version
 	if version == "" {
-		version = "0.1.0-dev"
+		version = "0.1.0"
 	}
 	return &Server{eng: eng, token: opts.Token, version: version, ctx: ctx, cancel: cancel}
 }

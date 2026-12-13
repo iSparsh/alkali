@@ -16,7 +16,7 @@ import (
 var (
 	cfgPath string
 	verbose bool
-	version = "0.1.0-dev"
+	version = "0.1.0"
 )
 
 // Execute runs the CLI.
@@ -29,11 +29,13 @@ func Execute() error {
 			"by meaning. Everything runs locally.",
 		SilenceUsage:  true,
 		SilenceErrors: true,
+		Version:       version,
 		Args:          cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runOnboard(cmd, false)
 		},
 	}
+	root.SetVersionTemplate("alkali {{.Version}}\n")
 	root.PersistentFlags().StringVarP(&cfgPath, "config", "c", "", "config file (default ~/.config/alkali/config.toml)")
 	root.PersistentFlags().BoolVarP(&verbose, "verbose", "v", false, "verbose output")
 
