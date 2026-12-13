@@ -8,9 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
@@ -20,7 +18,6 @@ import (
 
 	"github.com/sparsh/alkali/internal/config"
 	"github.com/sparsh/alkali/internal/embed"
-	"github.com/sparsh/alkali/internal/extract"
 	"github.com/sparsh/alkali/internal/query"
 	"github.com/sparsh/alkali/internal/store"
 	"github.com/sparsh/alkali/internal/vecstore"
@@ -597,7 +594,7 @@ func (s *Searcher) bestChunk(f *store.File, hit *chunkHit) *store.Chunk {
 }
 
 func (s *Searcher) allowed(f *store.File, p query.Parsed, opts Options) bool {
-	if f == nil || f.Status == "error" {
+	if f == nil || f.Status != "ok" {
 		return false
 	}
 	if opts.After != nil && time.Unix(0, f.MtimeNS).Before(*opts.After) {
@@ -730,8 +727,3 @@ func dedupStrings(in []string) []string {
 }
 
 func ms(t time.Time) float64 { return float64(time.Since(t).Microseconds()) / 1000 }
-
-// Ensure path is used for OS-specific display helpers.
-var _ = filepath.Separator
-var _ = os.PathSeparator
-var _ = extract.Truncate

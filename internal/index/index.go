@@ -29,6 +29,7 @@ type Options struct {
 	Limit  int
 	Roots  []string
 	Exts   []string // hard extension filter, e.g. .pdf
+	Paths  []string // only these absolute paths (substring match)
 	DryRun bool
 }
 
@@ -38,6 +39,7 @@ type Stats struct {
 	Indexed      int            `json:"indexed"`
 	Skipped      int            `json:"skipped"`
 	Deleted      int            `json:"deleted"`
+	Pruned       int            `json:"pruned"`
 	Failed       int            `json:"failed"`
 	Chunks       int64          `json:"chunks"`
 	SkippedParts int64          `json:"skipped_parts"`
@@ -85,6 +87,18 @@ func Run(ctx context.Context, cfg *config.Config, opts Options, out io.Writer) (
 		}
 		files = filtered
 	}
+	if len(opts.Paths) > 0 {
+		filtered := files[:0]
+		for _, f := range files {
+			for _, want := range opts.Paths {
+				if f.Path == want || strings.Contains(f.Path, want) {
+					filtered = append(filtered, f)
+					break
+				}
+			}
+		}
+		files = filtered
+	}
 	stats := &Stats{Seen: len(files), Kinds: map[string]int{}}
 	for _, f := range files {
 		stats.Kinds[string(f.Kind)]++
@@ -119,6 +133,29 @@ func Run(ctx context.Context, cfg *config.Config, opts Options, out io.Writer) (
 	if err != nil {
 		return nil, err
 	}
+	if !cfg.Index.IndexCode {
+		if n, err := db.DeleteKind(store.KindCode); err != nil {
+			return nil, err
+		} else if n > 0 {
+			stats.Pruned += int(n)
+			states, err = db.FileStates()
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	if !cfg.Index.IndexCode {
+		if n, err := db.DeleteKind(store.KindCode); err != nil {
+			return nil, err
+		} else if n > 0 {
+			stats.Pruned += int(n)
+			// Refresh the state map so pruned paths are not reconsidered.
+			states, err = db.FileStates()
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
 	discovered := make(map[string]struct{}, len(files))
 	for _, f := range files {
 		discovered[f.Path] = struct{}{}
@@ -126,7 +163,14 @@ func Run(ctx context.Context, cfg *config.Config, opts Options, out io.Writer) (
 
 	// Remove rows whose file no longer exists. Paths that exist but were not
 	// discovered (e.g. a stale dsearch list) are left alone.
-	for path := range states {
+	for path, st := range states {
+		if st.Kind == store.KindCode && cfg.Index.MaxCodeBytes > 0 && st.Size > cfg.Index.MaxCodeBytes {
+			if err := db.DeleteFile(path); err != nil {
+				return nil, err
+			}
+			stats.Pruned++
+			continue
+		}
 		if _, ok := discovered[path]; ok {
 			continue
 		}
@@ -213,8 +257,8 @@ func Run(ctx context.Context, cfg *config.Config, opts Options, out io.Writer) (
 	_ = db.SetMeta("schema", fmt.Sprintf("%d", config.SchemaVersion))
 	stats.Duration = time.Since(start)
 	if out != nil {
-		fmt.Fprintf(out, "\nDone: %d indexed, %d skipped, %d failed, %d deleted, %d chunks (%d reused), %s vectors in %s (%.1f files/s).\n",
-			stats.Indexed, stats.Skipped, stats.Failed, stats.Deleted, stats.Chunks, stats.Reused,
+		fmt.Fprintf(out, "\nDone: %d indexed, %d skipped, %d failed, %d deleted, %d pruned, %d chunks (%d reused), %s vectors in %s (%.1f files/s).\n",
+			stats.Indexed, stats.Skipped, stats.Failed, stats.Deleted, stats.Pruned, stats.Chunks, stats.Reused,
 			humanBytes(stats.VectorBytes), stats.Duration.Round(time.Millisecond),
 			float64(stats.Indexed)/max(stats.Duration.Seconds(), 0.001))
 	}
@@ -415,6 +459,17 @@ func (ix *indexer) process(ctx context.Context, src extract.Source) error {
 		return err
 	}
 	if extractErr != nil && !errors.Is(extractErr, extract.ErrStop) && chunks == 0 {
+		// Last resort: make the file findable by name rather than retrying the
+		// same unreadable format forever.
+		fallback := extract.Part{Modality: extract.ModalityText, Text: src.Rel}
+		if v, e := ix.client.EmbedText(ctx, embed.DocumentText(src.Title, src.Rel)); e == nil {
+			if err := insertNew(fallback, v, partHash(fallback)); err == nil && chunks > 0 {
+				file.Reason = plan.Reason + "; name-only fallback"
+				extractErr = nil
+			}
+		}
+	}
+	if extractErr != nil && !errors.Is(extractErr, extract.ErrStop) && chunks == 0 {
 		rollback()
 		_ = db.MarkError(src.Path, src.Size, src.MtimeNS, src.Ext, src.Kind, src.Title, extractErr.Error())
 		return extractErr
@@ -478,8 +533,14 @@ func (ix *indexer) progress(done, total int, src extract.Source) {
 	elapsed := now.Sub(ix.start).Seconds()
 	rate := float64(done) / max(elapsed, 0.001)
 	ix.stats.VectorBytes = ix.writer.Offset()
-	fmt.Fprintf(ix.out, "\r  [%5d/%d]  %5.1f files/s  %d chunks  %s  %s",
-		done, total, rate, ix.stats.Chunks, humanBytes(ix.stats.VectorBytes),
+	prefix := "\r"
+	if f, ok := ix.out.(*os.File); ok {
+		if st, err := f.Stat(); err == nil && st.Mode()&os.ModeCharDevice == 0 {
+			prefix = "\n"
+		}
+	}
+	fmt.Fprintf(ix.out, "%s  [%5d/%d]  %5.1f files/s  %d chunks  %s  %s",
+		prefix, done, total, rate, ix.stats.Chunks, humanBytes(ix.stats.VectorBytes),
 		extract.Truncate(src.Rel, 64))
 	if done == total {
 		fmt.Fprintln(ix.out)

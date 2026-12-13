@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"strconv"
@@ -68,15 +67,23 @@ func newInitCmd() *cobra.Command {
 func newIndexCmd() *cobra.Command {
 	opts := index.Options{}
 	var jsonOut bool
+	var includeCode, excludeCode bool
 	cmd := &cobra.Command{
 		Use:   "index",
 		Short: "Index new and changed files",
 		Long: "Reads files, embeds text, images, audio and video, and appends vectors.\n" +
-			"Incremental by default: unchanged paths are skipped. --full wipes and rebuilds.",
+			"Incremental by default: unchanged paths are skipped. --full wipes and rebuilds.\n" +
+			"Source code is skipped unless --code or index.index_code = true.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := load()
 			if err != nil {
 				return err
+			}
+			if includeCode {
+				cfg.Index.IndexCode = true
+			}
+			if excludeCode {
+				cfg.Index.IndexCode = false
 			}
 			if !opts.DryRun {
 				for _, m := range embed.CheckModels(cfg) {
@@ -101,6 +108,9 @@ func newIndexCmd() *cobra.Command {
 	cmd.Flags().IntVar(&opts.Limit, "limit", 0, "index at most N files (for testing)")
 	cmd.Flags().StringSliceVar(&opts.Roots, "root", nil, "override configured roots")
 	cmd.Flags().StringSliceVar(&opts.Exts, "ext", nil, "only index these extensions (e.g. .pdf,.docx)")
+	cmd.Flags().StringSliceVar(&opts.Paths, "path", nil, "only index paths matching these strings")
+	cmd.Flags().BoolVar(&includeCode, "code", false, "enable source-code indexing (off by default)")
+	cmd.Flags().BoolVar(&excludeCode, "no-code", false, "skip source-code files")
 	cmd.Flags().BoolVar(&opts.DryRun, "dry-run", false, "show what would be indexed")
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "print stats as JSON")
 	return cmd
@@ -493,6 +503,3 @@ func parseDateFlag(s string) (time.Time, error) {
 	}
 	return time.Time{}, fmt.Errorf("cannot parse date %q", s)
 }
-
-// ensure context import is used across builds.
-var _ = context.Background

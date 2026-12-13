@@ -40,6 +40,7 @@ func Execute() error {
 		newStatusCmd(),
 		newInspectCmd(),
 		newLintCmd(),
+		newDoctorCmd(),
 		newModelCmd(),
 		newServerCmd(),
 		newWatchCmd(),

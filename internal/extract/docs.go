@@ -547,10 +547,24 @@ func emitChunksBudget(src Source, cfg *config.Config, text string, page, budget 
 	if budget <= 0 {
 		budget = 1
 	}
-	if len(chunks) > budget {
-		chunks = chunks[:budget]
-	}
 	n := 0
+	if page == 0 && len(chunks) > budget && budget > 1 {
+		card := summaryFromChunks(src.Title, chunks, 600)
+		if strings.TrimSpace(card) != "" {
+			if err := sink(Part{Modality: ModalityText, Text: card}); err != nil {
+				return n, err
+			}
+			n++
+			budget--
+		}
+	}
+	if len(chunks) > budget {
+		if page == 0 {
+			chunks = sampleChunks(chunks, budget)
+		} else {
+			chunks = chunks[:budget]
+		}
+	}
 	for _, c := range chunks {
 		if err := sink(Part{Modality: ModalityText, Text: c, Page: page}); err != nil {
 			return n, err

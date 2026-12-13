@@ -310,6 +310,16 @@ func (d *DB) DeleteFile(path string) error {
 	return err
 }
 
+// DeleteKind removes every file of a kind (used when code indexing is off).
+func (d *DB) DeleteKind(kind Kind) (int64, error) {
+	res, err := d.sql.Exec(`DELETE FROM files WHERE kind=?`, kind)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return n, nil
+}
+
 // MarkError records a file that could not be indexed.
 func (d *DB) MarkError(path string, size int64, mtimeNS int64, ext string, kind Kind, title, msg string) error {
 	f := &File{Path: path, Size: size, MtimeNS: mtimeNS, Ext: ext, Kind: kind, Title: title,
@@ -325,11 +335,12 @@ type FileState struct {
 	Size    int64
 	MtimeNS int64
 	Status  string
+	Kind    Kind
 }
 
 // FileStates returns every indexed path.
 func (d *DB) FileStates() (map[string]FileState, error) {
-	rows, err := d.sql.Query(`SELECT id,path,size,mtime_ns,status FROM files`)
+	rows, err := d.sql.Query(`SELECT id,path,size,mtime_ns,status,kind FROM files`)
 	if err != nil {
 		return nil, err
 	}
@@ -337,7 +348,7 @@ func (d *DB) FileStates() (map[string]FileState, error) {
 	out := make(map[string]FileState, 4096)
 	for rows.Next() {
 		var s FileState
-		if err := rows.Scan(&s.ID, &s.Path, &s.Size, &s.MtimeNS, &s.Status); err != nil {
+		if err := rows.Scan(&s.ID, &s.Path, &s.Size, &s.MtimeNS, &s.Status, &s.Kind); err != nil {
 			return nil, err
 		}
 		out[s.Path] = s
@@ -460,17 +471,27 @@ func (d *DB) Stats(vectorPath string) (*Stats, error) {
 	if err := d.sql.QueryRow(`SELECT count(*) FROM chunks`).Scan(&s.Chunks); err != nil {
 		return nil, err
 	}
+	if err := d.sql.QueryRow(`SELECT count(DISTINCT vec_off) FROM chunks`).Scan(&s.UniqueVectors); err != nil {
+		return nil, err
+	}
+	s.ReusedChunks = s.Chunks - s.UniqueVectors
 	if err := d.sql.QueryRow(`SELECT count(*) FROM files WHERE status='ok' AND chunk_count>0`).Scan(&s.Indexed); err != nil {
 		return nil, err
 	}
 	if err := d.sql.QueryRow(`SELECT count(*) FROM files WHERE status='error'`).Scan(&s.Errors); err != nil {
 		return nil, err
 	}
-	if err := d.sql.QueryRow(`SELECT coalesce(sum(reused),0) FROM files`).Scan(&s.ReusedChunks); err != nil {
+	if err := d.sql.QueryRow(`SELECT count(*) FROM files WHERE status='ok' AND chunk_count>0`).Scan(&s.Indexed); err != nil {
 		return nil, err
 	}
-	if n, err := d.ChunkHashCount(); err == nil {
-		s.UniqueVectors = n
+	if err := d.sql.QueryRow(`SELECT count(*) FROM files WHERE status='error'`).Scan(&s.Errors); err != nil {
+		return nil, err
+	}
+	if err := d.sql.QueryRow(`SELECT count(*) FROM files WHERE status='ok' AND chunk_count>0`).Scan(&s.Indexed); err != nil {
+		return nil, err
+	}
+	if err := d.sql.QueryRow(`SELECT count(*) FROM files WHERE status='error'`).Scan(&s.Errors); err != nil {
+		return nil, err
 	}
 	rows, err := d.sql.Query(`SELECT kind,count(*) FROM files GROUP BY kind`)
 	if err != nil {

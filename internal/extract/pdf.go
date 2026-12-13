@@ -35,6 +35,27 @@ func extractPDF(ctx context.Context, src Source, plan Plan, cfg *config.Config, 
 	}
 	scanned := totalText < 80 || (pageCount > 0 && totalText/pageCount < cfg.Chunk.PDFPageImageMinChars)
 
+	if plan.Card && totalText > 0 {
+		var sample strings.Builder
+		for i := 0; i < len(pages) && i < 2; i++ {
+			sample.WriteString(pages[i])
+			sample.WriteByte('\n')
+		}
+		if len(pages) > 2 {
+			sample.WriteString(pages[len(pages)-1])
+		}
+		card := Summarize(src.Title, sample.String(), 600)
+		if strings.TrimSpace(card) != "" {
+			if err := sink(Part{Modality: ModalityText, Text: card}); err != nil {
+				return err
+			}
+			budget--
+		}
+	}
+	if budget < 1 {
+		return nil
+	}
+
 	if scanned {
 		// Rasterizing a 1,000-page scan is expensive; cap the visual budget and
 		// spread pages over the whole document.
@@ -54,10 +75,10 @@ func extractPDF(ctx context.Context, src Source, plan Plan, cfg *config.Config, 
 		}
 	}
 
-	// Text pages. Long PDFs are sampled across the whole document, not cut off
-	// after the first N pages. Short pages get a raster too.
-	maxPages := min(len(pages), budget)
+	// Text pages. Long PDFs get one document card plus a spread of pages, not
+	// a hard cut after the first N pages. Short pages get a raster too.
 	remaining := budget
+	maxPages := min(len(pages), remaining)
 	shortPages := []int{}
 	for _, i := range spread(len(pages), maxPages) {
 		text := pages[i]

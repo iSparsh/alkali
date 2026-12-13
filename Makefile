@@ -32,7 +32,11 @@ vet:
 setup:
 	scripts/setup-llama.sh
 	$(MAKE) build
-	./$(BIN) init --llama "$(HOME)/.local/share/alkali/src/llama.cpp/build/bin/llama-server"
+	@if [ -f "$(HOME)/.config/alkali/config.toml" ]; then \
+		echo "Config exists; set [model].binary to $(HOME)/.local/share/alkali/src/llama.cpp/build/bin/llama-server if needed."; \
+	else \
+		./$(BIN) init --llama "$(HOME)/.local/share/alkali/src/llama.cpp/build/bin/llama-server"; \
+	fi
 	./$(BIN) model install
 
 testbed:

@@ -83,6 +83,35 @@ EmbeddingGemma 2 multimodal `/v1/embeddings` support. Any OpenAI-compatible
 server that accepts the same content parts can be used by setting
 `model.host`, `model.port`, and `model.auto_start = false`.
 
+### Content policy: code, large files, summaries
+
+Alkali is deliberately conservative about what it puts in the semantic index:
+
+- **Code is off by default.** Source trees are high-volume and better served by
+  ripgrep/LSP; `alkali index --code` (or `index.index_code = true`) opts in.
+  When enabled, generated/minified files and code larger than
+  `index.max_code_bytes` (512 KiB) are skipped.
+- **Media is always ingested** as image vectors, OCR text, 30 s audio windows,
+  or sampled video frames. Icons/thumbnails under 4 KiB are skipped.
+- **A file is never embedded whole.** Text is split into ~1,200-character
+  (roughly 300-token) chunks; embedding batches are capped at ~1,800 estimated
+  tokens so each request fits the server's batch. A 1.6 MiB note is 511
+  chunks, not one giant prompt.
+- **Long text and PDFs get a summary card.** One extractive vector is built
+  from the title, section headings, opening sentences and frequent meaningful
+  terms. The remaining budget is filled with structure-aware samples
+  (headings, first/last, even spread). The card is marked
+  `Summary — …` and returned as the top snippet, so the file has a global
+  representation without paying for every page.
+- **Structured data is sampled** by schema/header plus spread records; logs are
+  collapsed to templates with counts.
+- **Exact strings are not the embedding's job.** dsearch, OCR text and the
+  filename channel cover invoice numbers, error codes and names.
+
+The summary is extractive, not generative: no LLM call per file, no extra VRAM,
+deterministic output. A generative summary is a future option for corpora where
+the eval set shows it is worth the cost.
+
 ### Why this index shape
 
 - **No ANN by default.** A 768-d float32 vector is 3 KiB. 100k chunks is about
@@ -104,6 +133,36 @@ server that accepts the same content parts can be used by setting
   channel supplies names; reciprocal-rank fusion combines them; time and type
   hints act as soft boosts.
 
+### Large files, code, and the context budget
+
+Alkali never sends a whole file to the embedder. A text passage is at most
+1,200 characters (roughly 300 tokens), and a text batch is capped at ~1,800
+estimated tokens, well inside the model's 8K context. A long file is therefore
+handled in three layers:
+
+1. **Chunking.** Structure-aware boundaries (paragraph → line → sentence) with
+   a small overlap. Each chunk is independently retrievable.
+2. **A document card.** If a file exceeds its chunk budget (or 8 MiB of text),
+   Alkali embeds one extractive card first: title, section headings, opening
+   sentences and frequent meaningful terms. That gives the whole file a global
+   vector even if only part of its body fits.
+3. **Representative sampling.** The remaining budget goes to the opening, the
+   end, headings and an even spread of the middle — not the first N chunks. The
+   original file remains available for exact search and for the user to open.
+
+The card is deterministic and costs no extra model; a generative summary would
+add a second LLM, latency and VRAM, and is deliberately not in the hot path.
+
+**Code is off by default.** Source files are high-volume, overlap heavily, and
+are better searched with ripgrep/LSP. When `index.index_code = true` (or
+`alkali index --code`), code is chunked by line windows, and files over
+`max_code_bytes`, generated files (`DO NOT EDIT`), lockfiles and minified assets
+are still skipped. This follows DigUp's split between the general index and an
+opt-in code index.
+
+Media is always ingested: images as a visual vector plus OCR text, audio as
+overlapping 30 s windows, video as sampled frames plus its soundtrack.
+
 ### Query understanding
 
 `last year tax return` becomes:
@@ -115,7 +174,7 @@ server that accepts the same content parts can be used by setting
 
 `diffusion final report` stays semantic. `tax return pdf` adds a hard `.pdf`
 filter. `code: retry a failed call with backoff` switches to source-code
-search. Quoted phrases are kept for exact matching. The parser is deterministic
+search, but only if code was indexed (`alkali index --code`). Quoted phrases are kept for exact matching. The parser is deterministic
 and takes microseconds; it is not an LLM call.
 
 ### dsearch integration
@@ -160,6 +219,7 @@ scripts/setup-llama.sh          # builds llama-server into ~/.local/share/alkali
 go build -o bin/alkali ./cmd/alkali
 bin/alkali init                 # writes ~/.config/alkali/config.toml
 bin/alkali model install        # 825 MiB model + OCR data
+bin/alkali doctor               # checks engine, tools and model files
 bin/alkali index                # incremental; resumable
 bin/alkali search "last year tax return"
 ```
@@ -187,9 +247,11 @@ alkali search "diffusion final report"
 alkali search "dog on a beach" --type image
 alkali search "budget spreadsheet" --ext xlsx --limit 5
 alkali search "last year tax return" --after 2025-01-01 --before 2027-01-01
+alkali index --code                # opt in before code search
 alkali search "code: retry with backoff" --debug
 
 alkali status                    # files, chunks, vectors, model, server
+alkali doctor                    # dependency/model/index checks
 alkali inspect <path>            # why a file was indexed this way, and its chunks
 alkali lint                      # capped files, errors, metadata-only, dedup ratio
 alkali eval --queries queries.json --failures
@@ -198,8 +260,9 @@ alkali server start|stop|status
 alkali model install|status
 ```
 
-All commands accept `--json`. `alkali search --debug` prints the parsed query,
-the resolved time window, channel ranks, and per-stage timings.
+Search, index, status, model, server, eval, lint and inspect accept `--json`.
+`alkali search --debug` prints the parsed query, the resolved time window,
+channel ranks, and per-stage timings.
 
 ---
 
@@ -218,6 +281,14 @@ Retrieval quality is measured, not asserted. `alkali eval` takes a JSON file:
 and reports recall@1/5/10, MRR, and p50/p95 latency. The development set below
 was 10 real queries against 502 real files / 7,434 chunks (Desktop, Documents,
 screenshots):
+
+A generated testbed is available for a quick end-to-end check:
+
+```sh
+scripts/make-testbed.sh
+bin/alkali -c testdata/testbed.config.toml index --full
+bin/alkali -c testdata/testbed.config.toml eval --queries testdata/testbed.queries.json --failures
+```
 
 | Metric | Result |
 |---|---|
@@ -269,8 +340,11 @@ The generated config is at `~/.config/alkali/config.toml`; see
 | `index.roots` | `["~"]` | Directories to index. |
 | `index.max_depth` | `6` | Bounds filesystem walks. |
 | `index.skip_hidden` | `true` | Skips dotfiles and dot-directories. |
-| `index.max_text_bytes` | 8 MiB | Larger text is sampled, not fully embedded. |
+| `index.max_text_bytes` | 8 MiB | Larger text is summarized and sampled, not fully embedded. |
 | `index.max_chunks_per_file` | 512 | Global safety ceiling; plans have smaller budgets. |
+| `index.index_code` | `false` | Source code is opt-in. `alkali index --code` enables it for one run. |
+| `index.max_code_bytes` | 512 KiB | Large code files are skipped even when code indexing is on. |
+| `index.min_image_bytes` | 4 KiB | Icons and thumbnails are skipped. |
 | `index.ocr` | `true` | Tesseract text from images. |
 | `candidate.source` | `auto` | `auto` = dsearch ∪ walk; also `dsearch` or `walk`. |
 | `model.dim` | `768` | MRL: 128/256/512/768. Rebuild with `--full` to change. |

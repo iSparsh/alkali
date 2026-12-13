@@ -128,15 +128,19 @@ plan** per file and records it.
 | Plan | Used for | Behaviour | Budget |
 |---|---|---|---|
 | `full_text` | prose, markdown, documents | structure-aware chunks | 512 |
-| `code` | source files | line windows with overlap | 256 |
+| `code` | source files (opt-in) | line windows with overlap; generated/minified and >`max_code_bytes` skipped | 256 |
 | `structured_sample` | JSON/CSV/TSV/logs/sheets | schema + evenly spread records/templates | 48–64 |
 | `pdf_pages` | PDFs | text pages, rasterize image-only pages, sample across long docs | 768 |
 | `image_ocr` | images | image vector + Tesseract text | 16 |
 | `media_windows` | audio/video | overlapping 30 s audio windows, sampled frames | 512–768 |
 | `metadata_only` | binaries/unknown | path/title only | 1 |
 
-The decision, reason, extract time, embed time, chunk count and reused count are
-stored per file and shown by `alkali inspect`.
+Code indexing is off by default (`index.index_code = false`), matching DigUp.
+When enabled, files larger than `index.max_code_bytes` (512 KiB), minified
+assets, lockfiles and generated-code banners are skipped. `min_image_bytes`
+(4 KiB) skips icons and thumbnails. The file's plan, reason, extract/embed
+timings, chunk count and reused count are stored and shown by
+`alkali inspect`.
 
 ### 6.1 Structured data
 
@@ -178,6 +182,31 @@ adding contextual summaries.
 Semantic chunking is not used: it requires embedding every sentence, makes
 boundaries model-dependent, and has not shown consistent gains in the cited
 studies.
+
+### 6.2.1 Long documents: card plus sample
+
+A file is never embedded as one prompt. Text chunks are ~1,200 characters
+(about 300 tokens), and batches are capped at ~1,800 estimated tokens so they
+fit `n_batch`.
+
+When a document exceeds its chunk budget (or a text file exceeds
+`max_text_bytes`), Alkali emits one **extractive document card**:
+
+- title and path,
+- section headings,
+- opening sentences,
+- frequent meaningful terms (stopword-filtered).
+
+Then it spends the rest of the budget on `sampleChunks`: first two, last one,
+headings, and an even spread through the document. For PDFs, pages are sampled
+across the whole file; scanned PDFs rasterize a spread of pages rather than only
+the first N. The card is stored as a normal text chunk (`Summary — …`) so the
+file has a global vector and its snippet reads like a description.
+
+This is not an LLM summary. It is deterministic, costs one embedding, and can be
+replaced by a generative summarizer later if an eval shows it is worth the
+latency/VRAM. It solves the failure mode where a 500-page PDF contributes 500
+local chunks but no representation of the whole document.
 
 ### 6.3 Deduplication
 

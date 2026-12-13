@@ -70,6 +70,10 @@ The one top-1 miss was an ER diagram image ranking #2 behind a strong SQL notes
 match. This is the intended signal: top-5 recall is high, ranking is the next
 lever (reranker), not more indexing heuristics.
 
+Generated testbed (`scripts/make-testbed.sh`): 8 files / 17 chunks covering
+text, CSV, PDF, image, audio and video, recall@1 1.00, p50 24 ms. It is a smoke
+test, not a quality benchmark.
+
 ## Interpreting the numbers
 
 - **Do not compare across machines or model quantizations.** Vectors from Q8_0

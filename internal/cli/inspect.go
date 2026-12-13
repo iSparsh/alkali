@@ -9,7 +9,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/sparsh/alkali/internal/config"
 	"github.com/sparsh/alkali/internal/extract"
 	"github.com/sparsh/alkali/internal/store"
 )
@@ -222,5 +221,3 @@ func newLintCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&all, "all", false, "show every issue")
 	return cmd
 }
-
-var _ = config.SchemaVersion

@@ -35,6 +35,10 @@ type Plan struct {
 	Mode      PlanMode `json:"mode"`
 	MaxChunks int      `json:"max_chunks"`
 	Reason    string   `json:"reason"`
+	// Card adds one extractive document summary (title, headings, keywords,
+	// opening) before the content chunks. Used for long text and PDFs so the
+	// file has a global representation even when only a sample fits.
+	Card bool `json:"card"`
 }
 
 // PlanFor chooses a representation from extension, size and kind. It is
@@ -43,35 +47,35 @@ type Plan struct {
 func PlanFor(src Source, cfg *config.Config) Plan {
 	switch src.Kind {
 	case store.KindCode:
-		return Plan{PlanCode, 256, "source code; line windows"}
+		return Plan{Mode: PlanCode, MaxChunks: 256, Reason: "source code; line windows"}
 	case store.KindPDF:
-		return Plan{PlanPDF, 768, "PDF; text pages plus rasterized image-only pages"}
+		return Plan{Mode: PlanPDF, MaxChunks: 768, Reason: "PDF; text pages plus rasterized image-only pages", Card: src.Size > 128<<10}
 	case store.KindImage:
-		return Plan{PlanImage, 16, "image embedding plus OCR text"}
+		return Plan{Mode: PlanImage, MaxChunks: 16, Reason: "image embedding plus OCR text"}
 	case store.KindAudio, store.KindVideo:
 		budget := 512
 		if src.Kind == store.KindVideo {
 			budget = 768
 		}
-		return Plan{PlanMedia, budget, "temporal media windows and frames"}
+		return Plan{Mode: PlanMedia, MaxChunks: budget, Reason: "temporal media windows and frames"}
 	case store.KindSheet:
-		return Plan{PlanStructured, 64, "spreadsheet; header plus sampled rows"}
+		return Plan{Mode: PlanStructured, MaxChunks: 64, Reason: "spreadsheet; header plus sampled rows"}
 	case store.KindDoc, store.KindSlide:
-		return Plan{PlanFullText, 512, "document text"}
+		return Plan{Mode: PlanFullText, MaxChunks: 512, Reason: "document text", Card: src.Size > 256<<10}
 	case store.KindText:
 		ext := filepath.Ext(src.Path)
 		if isStructuredExt(ext) && src.Size > 64<<10 {
-			return Plan{PlanStructured, 48, "large structured data; sampled records"}
+			return Plan{Mode: PlanStructured, MaxChunks: 48, Reason: "large structured data; sampled records"}
 		}
 		if cfg.Index.MaxTextBytes > 0 && src.Size > cfg.Index.MaxTextBytes {
-			return Plan{PlanFullText, 384, "large text; structure-aware sampling"}
+			return Plan{Mode: PlanFullText, MaxChunks: 384, Reason: "large text; summarised and sampled", Card: true}
 		}
-		return Plan{PlanFullText, 512, "plain text"}
+		return Plan{Mode: PlanFullText, MaxChunks: 512, Reason: "plain text", Card: src.Size > 64<<10}
 	default:
 		if src.Size == 0 {
-			return Plan{PlanMetadata, 1, "empty file; name only"}
+			return Plan{Mode: PlanMetadata, MaxChunks: 1, Reason: "empty file; name only"}
 		}
-		return Plan{PlanMetadata, 1, "unreadable format; name only"}
+		return Plan{Mode: PlanMetadata, MaxChunks: 1, Reason: "unreadable format; name only"}
 	}
 }
 

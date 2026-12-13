@@ -17,6 +17,10 @@
   max_depth = 6                   # filesystem walk depth
   follow_symlinks = false
   skip_hidden = true
+  # Code is high-volume and better served by ripgrep/LSP. Off by default.
+  index_code = false
+  max_code_bytes = 524288        # skip large code files even when enabled
+  min_image_bytes = 4096         # skip icons/thumbnails
   workers = 8                     # reserved for parallel extraction
   ocr = true                      # Tesseract text from images
   ocr_languages = "eng"

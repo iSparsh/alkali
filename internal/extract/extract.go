@@ -116,6 +116,18 @@ func extractPlain(ctx context.Context, src Source, plan Plan, cfg *config.Config
 	}
 
 	budget := effectiveBudget(plan, cfg)
+	if plan.Card && plan.Mode == PlanFullText {
+		card := Summarize(src.Title, s, 600)
+		if strings.TrimSpace(card) != "" {
+			if err := sink(Part{Modality: ModalityText, Text: card}); err != nil {
+				return err
+			}
+			budget--
+		}
+	}
+	if budget < 1 {
+		return nil
+	}
 	var chunks []string
 	if src.Kind == store.KindCode {
 		chunks = ChunkCode(s, cfg.Chunk.CodeLines, cfg.Chunk.CodeOverlap)
@@ -132,6 +144,7 @@ func extractPlain(ctx context.Context, src Source, plan Plan, cfg *config.Config
 	if len(chunks) == 0 {
 		return emitNameOnly(src, sink)
 	}
+	emitted := false
 	for _, c := range chunks {
 		if strings.TrimSpace(c) == "" {
 			continue
@@ -139,6 +152,10 @@ func extractPlain(ctx context.Context, src Source, plan Plan, cfg *config.Config
 		if err := sink(Part{Modality: ModalityText, Text: c}); err != nil {
 			return err
 		}
+		emitted = true
+	}
+	if !emitted {
+		return emitNameOnly(src, sink)
 	}
 	return nil
 }

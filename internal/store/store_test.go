@@ -31,6 +31,10 @@ func TestStoreLifecycle(t *testing.T) {
 	if err := db.PutChunkHash("t:abc", 64, c1); err != nil {
 		t.Fatal(err)
 	}
+	f.ChunkCount = 2
+	if _, err := db.UpsertFile(f); err != nil {
+		t.Fatal(err)
+	}
 	off, _, ok, err := db.LookupChunkHash("t:abc")
 	if err != nil || !ok || off != 64 {
 		t.Fatalf("lookup = %d %v %v", off, ok, err)
@@ -62,7 +66,7 @@ func TestStoreLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.Files != 1 || st.Chunks != 2 || st.UniqueVectors != 1 || st.Plans["full_text"] != 1 {
+	if st.Files != 1 || st.Chunks != 2 || st.UniqueVectors != 2 || st.Plans["full_text"] != 1 {
 		t.Fatalf("stats = %+v", st)
 	}
 

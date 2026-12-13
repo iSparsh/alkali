@@ -104,7 +104,13 @@ func ChunkCode(s string, linesPer, overlap int) []string {
 		end := min(start+linesPer, len(lines))
 		chunk := strings.TrimSpace(strings.Join(lines[start:end], "\n"))
 		if chunk != "" {
-			out = append(out, chunk)
+			// Minified/generated files can have lines far beyond the model's
+			// context; split those by characters as a second pass.
+			if utf8.RuneCountInString(chunk) > maxCodeChars {
+				out = append(out, ChunkText(chunk, maxCodeChars, maxCodeChars/8)...)
+			} else {
+				out = append(out, chunk)
+			}
 		}
 		if end == len(lines) {
 			break
@@ -116,6 +122,8 @@ func ChunkCode(s string, linesPer, overlap int) []string {
 	}
 	return out
 }
+
+const maxCodeChars = 6000
 
 // normalizeText strips control characters and collapses runs of blank lines.
 func normalizeText(s string) string {

@@ -60,6 +60,14 @@ type IndexConfig struct {
 	SkipHidden bool `toml:"skip_hidden"`
 	// Workers controls parallel extraction. Embedding is serialized by the model.
 	Workers int `toml:"workers"`
+	// IndexCode enables source-code indexing. Off by default, like DigUp:
+	// code is high-volume and better served by ripgrep/LSP; semantic code
+	// search is opt-in.
+	IndexCode bool `toml:"index_code"`
+	// MaxCodeBytes skips large source files even when code indexing is on.
+	MaxCodeBytes int64 `toml:"max_code_bytes"`
+	// MinImageBytes skips icons/thumbnails that carry little semantic value.
+	MinImageBytes int64 `toml:"min_image_bytes"`
 	// OCR enables Tesseract text extraction from images.
 	OCR bool `toml:"ocr"`
 	// OCRLanguages is passed to tesseract, e.g. "eng".
@@ -213,6 +221,9 @@ func Default() *Config {
 			FollowSymlinks:   false,
 			SkipHidden:       true,
 			Workers:          min(8, max(2, runtime.NumCPU())),
+			IndexCode:        false,
+			MaxCodeBytes:     512 << 10,
+			MinImageBytes:    4 << 10,
 			OCR:              true,
 			OCRLanguages:     "eng",
 			WatchInterval:    "5m",
@@ -287,6 +298,12 @@ func (c *Config) normalize() {
 	}
 	if c.Index.MaxChunksPerFile <= 0 {
 		c.Index.MaxChunksPerFile = 512
+	}
+	if c.Index.MaxCodeBytes <= 0 {
+		c.Index.MaxCodeBytes = 512 << 10
+	}
+	if c.Index.MinImageBytes <= 0 {
+		c.Index.MinImageBytes = 4 << 10
 	}
 	if c.Model.Host == "" {
 		c.Model.Host = "127.0.0.1"
@@ -468,5 +485,7 @@ func defaultExcludes() []string {
 		".rbenv", ".nvm", ".composer", ".gem", ".idea", ".vscode",
 		"pgdata", "pg_data", ".postgres", ".postgresql", ".mysql", ".mongodb",
 		".redis", "go", "proc", "sys", "dev",
+		"artifacts", "previews", "coverage", "htmlcov", "storybook-static",
+		"playwright-report", "cypress",
 	}
 }

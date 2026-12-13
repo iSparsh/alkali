@@ -43,22 +43,32 @@ func TestDiscoverWalk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 3 {
+	if len(got) != 2 {
 		t.Fatalf("got %d files: %+v", len(got), got)
 	}
 	names := map[string]bool{}
 	for _, f := range got {
 		names[filepath.Base(f.Path)] = true
 	}
-	for _, want := range []string{"a.txt", "b.pdf", "c.go"} {
+	for _, want := range []string{"a.txt", "b.pdf"} {
 		if !names[want] {
 			t.Errorf("missing %s", want)
 		}
 	}
-	for _, no := range []string{".hidden.txt", "x.js"} {
+	for _, no := range []string{"c.go", ".hidden.txt", "x.js"} {
 		if names[no] {
 			t.Errorf("unexpected %s", no)
 		}
+	}
+
+	// Code is opt-in.
+	cfg.Index.IndexCode = true
+	got, err = Discover(cfg, "walk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("with code: got %d files", len(got))
 	}
 }
 
