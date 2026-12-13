@@ -67,7 +67,7 @@ func printResults(w io.Writer, resp *search.Response, debug bool) {
 			meta = append(meta, clock(r.StartMS))
 		}
 		fmt.Fprintf(w, "%s %s\n", bold(fmt.Sprintf("%d.", i+1)), r.Path)
-		fmt.Fprintf(w, "   %s\n", dim(strings.Join(meta, " · ")))
+		fmt.Fprintf(w, "   %s\n", dim(strings.Join(meta, ", ")))
 		if r.Snippet != "" {
 			fmt.Fprintf(w, "   %s\n", r.Snippet)
 		}
@@ -85,7 +85,7 @@ func printResults(w io.Writer, resp *search.Response, debug bool) {
 			if len(r.Reasons) > 0 {
 				parts = append(parts, strings.Join(r.Reasons, ", "))
 			}
-			fmt.Fprintf(w, "   %s\n", dim(strings.Join(parts, " · ")))
+			fmt.Fprintf(w, "   %s\n", dim(strings.Join(parts, ", ")))
 		}
 		fmt.Fprintln(w)
 	}
@@ -102,7 +102,7 @@ func printResults(w io.Writer, resp *search.Response, debug bool) {
 		for _, k := range keys {
 			parts = append(parts, fmt.Sprintf("%s %.1f", k, resp.Timings[k]))
 		}
-		fmt.Fprintf(w, "%s\n", dim("timings    "+strings.Join(parts, " · ")+" ms"))
+		fmt.Fprintf(w, "%s\n", dim("timings    "+strings.Join(parts, ", ")+" ms"))
 	}
 }
 

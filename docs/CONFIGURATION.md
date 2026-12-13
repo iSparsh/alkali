@@ -46,10 +46,10 @@ alkali setup                 # re-run the interactive setup wizard
 ## XDG layout
 
 - Config: `$XDG_CONFIG_HOME/alkali/config.toml` (default `~/.config/alkali`).
-- Data: `$XDG_DATA_HOME/alkali` (default `~/.local/share/alkali`) — SQLite,
+- Data: `$XDG_DATA_HOME/alkali` (default `~/.local/share/alkali`): SQLite,
   vectors, models, Tesseract data.
-- State: `$XDG_STATE_HOME/alkali` (default `~/.local/state/alkali`) — logs.
-- Runtime: `$XDG_RUNTIME_DIR/alkali` — server pid/lock; falls back to
+- State: `$XDG_STATE_HOME/alkali` (default `~/.local/state/alkali`): logs.
+- Runtime: `$XDG_RUNTIME_DIR/alkali`: server pid/lock; falls back to
   `$XDG_DATA_HOME/alkali/run`.
 - Temporary OCR/PDF render files use `$TMPDIR` and are removed immediately.
 

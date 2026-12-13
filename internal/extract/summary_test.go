@@ -58,7 +58,7 @@ func TestLargeTextGetsCardAndSample(t *testing.T) {
 	if len(parts) == 0 || len(parts) > 5 {
 		t.Fatalf("parts = %d", len(parts))
 	}
-	if !strings.HasPrefix(parts[0].Text, "Summary —") {
+	if !strings.HasPrefix(parts[0].Text, "Summary:") {
 		t.Fatalf("first part is not a card: %q", parts[0].Text)
 	}
 }

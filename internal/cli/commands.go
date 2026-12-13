@@ -222,7 +222,7 @@ func newStatusCmd() *cobra.Command {
 					}
 				}
 				if len(parts) > 0 {
-					fmt.Printf("           %s\n", strings.Join(parts, " · "))
+					fmt.Printf("           %s\n", strings.Join(parts, ", "))
 				}
 				if len(o.Index.Plans) > 0 {
 					var ps []string
@@ -231,7 +231,7 @@ func newStatusCmd() *cobra.Command {
 							ps = append(ps, fmt.Sprintf("%s %d", k, n))
 						}
 					}
-					fmt.Printf("Plans      %s\n", strings.Join(ps, " · "))
+					fmt.Printf("Plans      %s\n", strings.Join(ps, ", "))
 				}
 				if o.Index.Errors > 0 {
 					fmt.Printf("Errors     %d files (retried on the next index)\n", o.Index.Errors)
@@ -428,7 +428,7 @@ func modelLines(ms []embed.ModelFileStatus) string {
 			parts = append(parts, name+" ("+m.Reason+")")
 		}
 	}
-	return strings.Join(parts, " · ")
+	return strings.Join(parts, ", ")
 }
 
 func parseKinds(s string) []store.Kind {

@@ -8,12 +8,12 @@ changing the indexing policy or the search pipeline.
 
 Find a file on a Linux machine by describing what is in it:
 
-- "last year tax return" — a PDF, a year, a semantic concept.
-- "diffusion final report" — a document whose title may not say "diffusion".
-- "the clause about pets in the lease" — a page inside a PDF.
-- "where they talk about sleep" — a moment in a recording.
-- "a dog on the beach" — a photo, in any language.
-- "code: retry a failed call with backoff" — a function in a repo.
+- "last year tax return": a PDF, a year, a semantic concept.
+- "diffusion final report": a document whose title may not say "diffusion".
+- "the clause about pets in the lease": a page inside a PDF.
+- "where they talk about sleep": a moment in a recording.
+- "a dog on the beach": a photo, in any language.
+- "code: retry a failed call with backoff": a function in a repo.
 
 The machine already has 20k+ files and a keyword index (dsearch). The missing
 piece is meaning and multimodality, not another file walker.
@@ -234,7 +234,7 @@ When a document exceeds its chunk budget (or a text file exceeds
 Then it spends the rest of the budget on `sampleChunks`: first two, last one,
 headings, and an even spread through the document. For PDFs, pages are sampled
 across the whole file; scanned PDFs rasterize a spread of pages rather than only
-the first N. The card is stored as a normal text chunk (`Summary — …`) so the
+the first N. The card is stored as a normal text chunk (`Summary: …`) so the
 file has a global vector and its snippet reads like a description.
 
 This is not an LLM summary. It is deterministic, costs one embedding, and can be

@@ -16,7 +16,7 @@ func Summarize(title, text string, maxChars int) string {
 	}
 	text = normalizeText(text)
 	var b strings.Builder
-	b.WriteString("Summary — ")
+	b.WriteString("Summary: ")
 	if title != "" {
 		b.WriteString(title)
 	} else {
@@ -24,7 +24,7 @@ func Summarize(title, text string, maxChars int) string {
 	}
 	if heads := headingLines(text, 6); len(heads) > 0 {
 		b.WriteString(". Sections: ")
-		b.WriteString(strings.Join(heads, " · "))
+		b.WriteString(strings.Join(heads, ", "))
 	}
 	if opening := firstSentences(text, 2, 360); opening != "" {
 		b.WriteString(". Opening: ")

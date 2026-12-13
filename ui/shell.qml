@@ -94,7 +94,7 @@ ShellRoot {
                 return;
             }
             if (data && data.index)
-                indexLabel = data.index.files + " files · " + data.index.chunks + " chunks";
+                indexLabel = data.index.files + " files, " + data.index.chunks + " chunks";
             else
                 indexLabel = "Index not built";
         });
@@ -136,7 +136,7 @@ ShellRoot {
                 resultsModel.append(items[i]);
             selected = resultsModel.count > 0 ? 0 : -1;
             searchStatus = resultsModel.count + " result" + (resultsModel.count === 1 ? "" : "s")
-                + (data && data.took_ms ? " · " + Math.round(data.took_ms) + " ms" : "");
+                + (data && data.took_ms ? ", " + Math.round(data.took_ms) + " ms" : "");
             if (selected >= 0)
                 loadPreview(items[0].path);
             else
@@ -196,20 +196,20 @@ ShellRoot {
         }
         if (f.chunk_count)
             bits.push(f.chunk_count + " chunks");
-        return bits.filter(function (x) { return x && x.length > 0; }).join(" · ");
+        return bits.filter(function (x) { return x && x.length > 0; }).join(", ");
     }
 
     function kindLabel(kind) {
         switch (kind) {
-        case "pdf": return "PDF";
-        case "image": return "IMG";
-        case "audio": return "AUD";
-        case "video": return "VID";
-        case "sheet": return "XLS";
-        case "slide": return "PPT";
-        case "doc": return "DOC";
-        case "code": return "CODE";
-        default: return "TXT";
+        case "pdf": return "pdf";
+        case "image": return "img";
+        case "audio": return "aud";
+        case "video": return "vid";
+        case "sheet": return "xls";
+        case "slide": return "ppt";
+        case "doc": return "doc";
+        case "code": return "code";
+        default: return "txt";
         }
     }
 

@@ -57,12 +57,12 @@ func newInspectCmd() *cobra.Command {
 			}
 			fmt.Printf("path      %s\n", f.Path)
 			fmt.Printf("kind      %s (%s)  %s  %s\n", f.Kind, f.Ext, humanBytes(f.Size), time.Unix(0, f.MtimeNS).Format("2006-01-02 15:04"))
-			fmt.Printf("plan      %s — %s\n", f.Plan, f.Reason)
+			fmt.Printf("plan      %s: %s\n", f.Plan, f.Reason)
 			fmt.Printf("chunks    %d (%d reused vectors)\n", f.ChunkCount, f.Reused)
-			fmt.Printf("timing    extract %d ms · embed %d ms\n", f.ExtractMS, f.EmbedMS)
+			fmt.Printf("timing    extract %d ms, embed %d ms\n", f.ExtractMS, f.EmbedMS)
 			fmt.Printf("status    %s", f.Status)
 			if f.Error != "" {
-				fmt.Printf(" — %s", f.Error)
+				fmt.Printf(": %s", f.Error)
 			}
 			fmt.Println()
 			if len(chunks) == 0 {
@@ -178,7 +178,7 @@ func newLintCmd() *cobra.Command {
 			if stats.Chunks > 0 {
 				reuse = 100 * (1 - float64(stats.UniqueVectors)/float64(stats.Chunks))
 			}
-			fmt.Printf("index     %d files · %d chunks · %d unique vectors · %.1f%% reused\n",
+			fmt.Printf("index     %d files, %d chunks, %d unique vectors, %.1f%% reused\n",
 				stats.Files, stats.Chunks, stats.UniqueVectors, reuse)
 			if len(stats.Plans) > 0 {
 				var parts []string
@@ -187,7 +187,7 @@ func newLintCmd() *cobra.Command {
 						parts = append(parts, fmt.Sprintf("%s %d", k, n))
 					}
 				}
-				fmt.Printf("plans     %s\n", strings.Join(parts, " · "))
+				fmt.Printf("plans     %s\n", strings.Join(parts, ", "))
 			}
 			if len(issues) == 0 {
 				fmt.Println("no issues")
@@ -202,7 +202,7 @@ func newLintCmd() *cobra.Command {
 			for _, k := range keys {
 				parts = append(parts, fmt.Sprintf("%s %d", k, counts[k]))
 			}
-			fmt.Printf("issues    %s\n\n", strings.Join(parts, " · "))
+			fmt.Printf("issues    %s\n\n", strings.Join(parts, ", "))
 			limit := 20
 			if all {
 				limit = len(issues)
