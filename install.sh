@@ -661,7 +661,14 @@ model_paths() {
   TEXT_MODEL="$MODEL_DIR/embeddinggemma-2-Q8_0.gguf"
   MMPROJ_MODEL="$MODEL_DIR/mmproj-embeddinggemma-2-Q8_0.gguf"
   if [ -f "$CONFIG_FILE" ]; then
-    local t m
+    local t m d
+    d="$(awk -F= '/^[[:space:]]*data_dir[[:space:]]*=/{gsub(/[ "\047]/, "", $2); print $2; exit}' "$CONFIG_FILE")"
+    if [ -n "$d" ]; then
+      d="${d/#\~/$HOME}"
+      MODEL_DIR="$d/models"
+      TEXT_MODEL="$MODEL_DIR/embeddinggemma-2-Q8_0.gguf"
+      MMPROJ_MODEL="$MODEL_DIR/mmproj-embeddinggemma-2-Q8_0.gguf"
+    fi
     t="$(awk -F= '/^[[:space:]]*text_model[[:space:]]*=/{gsub(/[ "\047]/, "", $2); print $2; exit}' "$CONFIG_FILE")"
     m="$(awk -F= '/^[[:space:]]*mmproj[[:space:]]*=/{gsub(/[ "\047]/, "", $2); print $2; exit}' "$CONFIG_FILE")"
     [ -n "$t" ] && TEXT_MODEL="$t"
