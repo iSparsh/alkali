@@ -64,9 +64,10 @@ func (m Metastore) Paths(ctx context.Context, keep func(string) bool) ([]string,
 
 // Searcher runs `dsearch search` for the lexical channel.
 type Searcher struct {
-	Binary   string
-	Timeout  time.Duration
-	FuzzyMax int
+	Binary        string
+	Timeout       time.Duration
+	FuzzyMax      int
+	MinFuzzyScore float64
 }
 
 // Search returns matching file paths. Set fuzzy for one typo-tolerant retry.
@@ -91,14 +92,22 @@ func (s Searcher) Search(ctx context.Context, query string, limit int, fuzzy boo
 	}
 	var r struct {
 		Hits []struct {
-			ID string `json:"id"`
+			ID    string  `json:"id"`
+			Score float64 `json:"score"`
 		} `json:"hits"`
 	}
 	if err := json.Unmarshal(out, &r); err != nil {
 		return nil, err
 	}
+	minFuzzy := s.MinFuzzyScore
+	if minFuzzy <= 0 {
+		minFuzzy = 0.02
+	}
 	paths := make([]string, 0, len(r.Hits))
 	for _, h := range r.Hits {
+		if fuzzy && h.Score < minFuzzy {
+			continue
+		}
 		paths = append(paths, h.ID)
 	}
 	return paths, nil

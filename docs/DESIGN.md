@@ -313,6 +313,18 @@ Reciprocal-rank fusion (`k=60`) combines them. Then:
 RRF was chosen over score normalization because the channels have incomparable
 score scales. Weights are config values, not hard-coded.
 
+Fusion also computes a user-facing confidence in 0..1:
+
+- `0.65 × best chunk cosine` for the semantic channel;
+- `+0.25` when dsearch returns the file, `+0.10` when the filename matches;
+- a `0.55` floor for exact keyword/name hits without a semantic vector.
+
+Results are sorted by confidence first, RRF second, and anything below
+`search.min_confidence` (default `0.5`) is dropped. A fuzzy dsearch retry only
+contributes hits above `0.02`; the fuzzy channel otherwise returns thousands of
+near-random paths. This is a UI safeguard, not a reranker: semantic-only
+results need a high cosine to survive.
+
 ## 10. Evaluation
 
 `alkali eval` takes a JSON query set and reports recall@1/5/10, MRR and p50/p95

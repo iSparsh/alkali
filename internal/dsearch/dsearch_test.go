@@ -62,3 +62,19 @@ func TestSearcherParsesHits(t *testing.T) {
 		t.Fatalf("hits = %v", got)
 	}
 }
+
+func TestSearcherFiltersLowFuzzyScores(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "dsearch")
+	script := "#!/bin/sh\nprintf '%s' '{\"hits\":[{\"id\":\"/tmp/junk\",\"score\":0.005},{\"id\":\"/tmp/hit\",\"score\":0.05}]}'\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Searcher{Binary: bin, MinFuzzyScore: 0.02}.Search(context.Background(), "qzxv", 10, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0] != "/tmp/hit" {
+		t.Fatalf("hits = %v", got)
+	}
+}

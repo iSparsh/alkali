@@ -203,6 +203,8 @@ type SearchConfig struct {
 	TypeBoost float64 `toml:"type_boost"`
 	// MaxCandidates limits the fused candidate pool.
 	MaxCandidates int `toml:"max_candidates"`
+	// MinConfidence drops results below this 0..1 confidence. 0 disables.
+	MinConfidence float64 `toml:"min_confidence"`
 	// LexicalEnabled enables the dsearch channel.
 	LexicalEnabled bool `toml:"lexical_enabled"`
 }
@@ -362,6 +364,7 @@ func Default() *Config {
 			TimeBoost:      1.12,
 			TypeBoost:      1.08,
 			MaxCandidates:  400,
+			MinConfidence:  0.5,
 			LexicalEnabled: true,
 		},
 		Dsearch: DsearchConfig{Binary: "dsearch", TimeoutMS: 4000},
@@ -449,6 +452,12 @@ func (c *Config) normalize() {
 	}
 	if c.Search.ChunkTopK <= 0 {
 		c.Search.ChunkTopK = 200
+	}
+	if c.Search.MinConfidence < 0 {
+		c.Search.MinConfidence = 0
+	}
+	if c.Search.MinConfidence > 1 {
+		c.Search.MinConfidence = 1
 	}
 	if c.Search.FileTopK <= 0 {
 		c.Search.FileTopK = 20

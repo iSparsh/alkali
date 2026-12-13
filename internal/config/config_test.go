@@ -22,6 +22,9 @@ func TestDefaultValid(t *testing.T) {
 	if !cfg.Model.AutoStop {
 		t.Fatal("auto_stop should default to true")
 	}
+	if cfg.Search.MinConfidence != 0.5 {
+		t.Fatalf("min_confidence = %v", cfg.Search.MinConfidence)
+	}
 	if cfg.Index.OCRImages || cfg.Index.OCRScreenshots {
 		t.Fatal("image OCR should be opt-in")
 	}

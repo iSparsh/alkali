@@ -118,14 +118,15 @@ func newIndexCmd() *cobra.Command {
 
 func newSearchCmd() *cobra.Command {
 	var (
-		limit     int
-		jsonOut   bool
-		after     string
-		before    string
-		kinds     string
-		exts      string
-		noLexical bool
-		debug     bool
+		limit         int
+		jsonOut       bool
+		after         string
+		before        string
+		kinds         string
+		exts          string
+		noLexical     bool
+		debug         bool
+		minConfidence float64
 	)
 	cmd := &cobra.Command{
 		Use:   "search QUERY",
@@ -145,7 +146,7 @@ func newSearchCmd() *cobra.Command {
 				return err
 			}
 			defer s.Close()
-			opts := search.Options{Limit: limit, NoLexical: noLexical, Debug: debug}
+			opts := search.Options{Limit: limit, NoLexical: noLexical, Debug: debug, MinConfidence: minConfidence}
 			if after != "" {
 				t, err := parseDateFlag(after)
 				if err != nil {
@@ -185,6 +186,7 @@ func newSearchCmd() *cobra.Command {
 	cmd.Flags().StringVar(&exts, "ext", "", "hard filter by extension(s), comma separated")
 	cmd.Flags().BoolVar(&noLexical, "no-lexical", false, "skip the dsearch keyword channel")
 	cmd.Flags().BoolVar(&debug, "debug", false, "show parsed query and timings")
+	cmd.Flags().Float64Var(&minConfidence, "min-confidence", 0, "drop results below this 0..1 confidence (default: config)")
 	return cmd
 }
 

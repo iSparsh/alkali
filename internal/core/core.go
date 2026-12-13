@@ -35,8 +35,9 @@ func New(cfg *config.Config) *Engine {
 		candidate = dsearch.Metastore{Path: cfg.Candidate.DsearchMetastore}
 	}
 	lexical := dsearch.Searcher{
-		Binary:  cfg.Dsearch.Binary,
-		Timeout: time.Duration(cfg.Dsearch.TimeoutMS) * time.Millisecond,
+		Binary:        cfg.Dsearch.Binary,
+		Timeout:       time.Duration(cfg.Dsearch.TimeoutMS) * time.Millisecond,
+		MinFuzzyScore: 0.02,
 	}
 	return &Engine{cfg: cfg, candidate: candidate, lexical: lexical}
 }

@@ -110,14 +110,15 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 type searchRequest struct {
-	Query     string   `json:"query"`
-	Limit     int      `json:"limit"`
-	Kinds     []string `json:"kinds"`
-	Exts      []string `json:"exts"`
-	After     string   `json:"after"`
-	Before    string   `json:"before"`
-	NoLexical bool     `json:"no_lexical"`
-	Debug     bool     `json:"debug"`
+	Query         string   `json:"query"`
+	Limit         int      `json:"limit"`
+	Kinds         []string `json:"kinds"`
+	Exts          []string `json:"exts"`
+	After         string   `json:"after"`
+	Before        string   `json:"before"`
+	NoLexical     bool     `json:"no_lexical"`
+	Debug         bool     `json:"debug"`
+	MinConfidence float64  `json:"min_confidence"`
 }
 
 func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
@@ -130,7 +131,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "query is required")
 		return
 	}
-	opts := search.Options{Limit: req.Limit, NoLexical: req.NoLexical, Debug: req.Debug}
+	opts := search.Options{Limit: req.Limit, NoLexical: req.NoLexical, Debug: req.Debug, MinConfidence: req.MinConfidence}
 	if req.After != "" {
 		t, err := parseDate(req.After)
 		if err != nil {

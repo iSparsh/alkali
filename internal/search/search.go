@@ -30,34 +30,36 @@ type LexicalSearcher interface {
 // Options are explicit filters from the CLI/API. Unlike hints parsed from the
 // query, these are hard filters.
 type Options struct {
-	Limit     int
-	After     *time.Time
-	Before    *time.Time
-	Kinds     []store.Kind
-	Exts      []string
-	NoLexical bool
-	Debug     bool
+	Limit         int
+	After         *time.Time
+	Before        *time.Time
+	Kinds         []store.Kind
+	Exts          []string
+	NoLexical     bool
+	Debug         bool
+	MinConfidence float64
 }
 
 // Result is one ranked file with the best matching location.
 type Result struct {
-	Path     string     `json:"path"`
-	Title    string     `json:"title"`
-	Kind     store.Kind `json:"kind"`
-	Ext      string     `json:"ext"`
-	Size     int64      `json:"size"`
-	Mtime    time.Time  `json:"mtime"`
-	Score    float64    `json:"score"`
-	Vector   float64    `json:"vector_score"`
-	Lexical  int        `json:"lexical_rank,omitempty"`
-	Filename int        `json:"filename_rank,omitempty"`
-	Snippet  string     `json:"snippet,omitempty"`
-	Page     int        `json:"page,omitempty"`
-	StartMS  int64      `json:"start_ms,omitempty"`
-	EndMS    int64      `json:"end_ms,omitempty"`
-	Modality string     `json:"modality,omitempty"`
-	ChunkID  int64      `json:"chunk_id,omitempty"`
-	Reasons  []string   `json:"reasons,omitempty"`
+	Path       string     `json:"path"`
+	Title      string     `json:"title"`
+	Kind       store.Kind `json:"kind"`
+	Ext        string     `json:"ext"`
+	Size       int64      `json:"size"`
+	Mtime      time.Time  `json:"mtime"`
+	Score      float64    `json:"score"`
+	Vector     float64    `json:"vector_score"`
+	Lexical    int        `json:"lexical_rank,omitempty"`
+	Filename   int        `json:"filename_rank,omitempty"`
+	Confidence float64    `json:"confidence"`
+	Snippet    string     `json:"snippet,omitempty"`
+	Page       int        `json:"page,omitempty"`
+	StartMS    int64      `json:"start_ms,omitempty"`
+	EndMS      int64      `json:"end_ms,omitempty"`
+	Modality   string     `json:"modality,omitempty"`
+	ChunkID    int64      `json:"chunk_id,omitempty"`
+	Reasons    []string   `json:"reasons,omitempty"`
 }
 
 // Response is the complete search result.
@@ -237,13 +239,14 @@ type chunkHit struct {
 }
 
 type fileCand struct {
-	id       int64
-	score    float64
-	best     *chunkHit
-	chunks   int
-	vecRank  int
-	lexRank  int
-	nameRank int
+	id        int64
+	score     float64
+	bestScore float64
+	best      *chunkHit
+	chunks    int
+	vecRank   int
+	lexRank   int
+	nameRank  int
 }
 
 type minHeap []chunkHit
@@ -357,6 +360,7 @@ func (s *Searcher) aggregate(hits []chunkHit) []fileCand {
 		hc := h
 		if a.cand.best == nil || h.score > a.cand.best.score {
 			a.cand.best = &hc
+			a.cand.bestScore = float64(h.score)
 		}
 		switch a.n {
 		case 0:
@@ -476,6 +480,7 @@ func (s *Searcher) fuse(p query.Parsed, opts Options, vector []fileCand, lexical
 		id                         int64
 		score                      float64
 		vec                        float64
+		confidence                 float64
 		vecRank, lexRank, nameRank int
 		reasons                    []string
 	}
@@ -490,7 +495,7 @@ func (s *Searcher) fuse(p query.Parsed, opts Options, vector []fileCand, lexical
 	}
 	for _, c := range vector {
 		f := get(c.id)
-		f.vec = c.score
+		f.vec = c.bestScore
 		f.vecRank = c.vecRank
 		f.score += s.cfg.Search.VectorWeight / (k + float64(c.vecRank))
 		if c.best != nil {
@@ -540,15 +545,38 @@ func (s *Searcher) fuse(p query.Parsed, opts Options, vector []fileCand, lexical
 		}
 	}
 
+	minConfidence := s.cfg.Search.MinConfidence
+	if opts.MinConfidence > 0 {
+		minConfidence = opts.MinConfidence
+	}
 	list := make([]*fused, 0, len(m))
 	for _, f := range m {
+		if f.vecRank == 0 && (f.lexRank > 0 || f.nameRank > 0) {
+			// Exact-word/name matches are useful even without a semantic hit.
+			f.confidence = 0.55
+		} else {
+			f.confidence = 0.65 * clamp01(f.vec)
+			if f.lexRank > 0 {
+				f.confidence += 0.25
+			}
+			if f.nameRank > 0 {
+				f.confidence += 0.10
+			}
+			f.confidence = clamp01(f.confidence)
+		}
+		if minConfidence > 0 && f.confidence < minConfidence {
+			continue
+		}
 		list = append(list, f)
 	}
 	sort.Slice(list, func(i, j int) bool {
-		if math.Abs(list[i].score-list[j].score) < 1e-12 {
-			return list[i].id < list[j].id
+		if math.Abs(list[i].confidence-list[j].confidence) > 1e-9 {
+			return list[i].confidence > list[j].confidence
 		}
-		return list[i].score > list[j].score
+		if math.Abs(list[i].score-list[j].score) > 1e-12 {
+			return list[i].score > list[j].score
+		}
+		return list[i].id < list[j].id
 	})
 	if opts.Limit > 0 && len(list) > opts.Limit {
 		list = list[:opts.Limit]
@@ -560,7 +588,7 @@ func (s *Searcher) fuse(p query.Parsed, opts Options, vector []fileCand, lexical
 			Path: file.Path, Title: file.Title, Kind: file.Kind, Ext: file.Ext,
 			Size: file.Size, Mtime: time.Unix(0, file.MtimeNS), Score: f.score,
 			Lexical: f.lexRank, Filename: f.nameRank, Vector: f.vec,
-			Reasons: dedupStrings(f.reasons),
+			Confidence: f.confidence, Reasons: dedupStrings(f.reasons),
 		}
 		chunk := s.bestChunk(file, vectorByID(vector, f.id))
 		if chunk != nil {
@@ -740,3 +768,13 @@ func dedupStrings(in []string) []string {
 }
 
 func ms(t time.Time) float64 { return float64(time.Since(t).Microseconds()) / 1000 }
+
+func clamp01(v float64) float64 {
+	if v < 0 {
+		return 0
+	}
+	if v > 1 {
+		return 1
+	}
+	return v
+}

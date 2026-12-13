@@ -89,6 +89,7 @@
 
 [search]
   chunk_top_k = 200
+  min_confidence = 0.5           # drop results below this 0..1 score
   file_top_k = 20
   rrf_k = 60
   vector_weight = 1.0
