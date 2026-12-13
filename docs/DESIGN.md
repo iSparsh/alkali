@@ -236,6 +236,8 @@ applies to images, frames and audio windows.
   scans gain exact-text chunks as well as visual vectors.
 - Pages whose text layer is garbled (private-use glyphs, math noise, broken
   font encoding) are treated as image pages and routed to the raster/OCR path.
+- Image OCR can be disabled with `ocr_images = false` for visual-only indexes;
+  PDF pages still use `pdf_ocr`.
 - OCR text is accepted only when Tesseract's mean word confidence is at least
   `ocr_min_confidence` (default 55). Handwritten pages usually score in the
   20s; they keep their image vector but do not inject garbage text into the

@@ -31,7 +31,7 @@ func extractImage(ctx context.Context, src Source, plan Plan, cfg *config.Config
 	if err := sink(Part{Modality: ModalityImage, Image: b, ImageMIME: mime}); err != nil {
 		return err
 	}
-	if !cfg.Index.OCR || !util.HasBinary("tesseract") {
+	if !cfg.Index.OCR || !cfg.Index.OCRImages || !util.HasBinary("tesseract") {
 		return nil
 	}
 	ocrPath := src.Path

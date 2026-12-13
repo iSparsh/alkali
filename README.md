@@ -353,6 +353,7 @@ The generated config is at `~/.config/alkali/config.toml`; see
 | `index.skip_locked` | `true` | Office lock files (`~$…`), swap files, sibling lock markers. |
 | `index.pdf_ocr` | `true` | OCR rasterized PDF pages (scans, image-only pages). |
 | `index.ocr` | `true` | Tesseract text from images. |
+| `index.ocr_images` | `true` | Set false for visual-only images (much faster first pass). |
 | `index.ocr_min_confidence` | 55 | Drop low-confidence OCR (handwriting, blur). |
 | `candidate.source` | `auto` | `auto` = dsearch ∪ walk; also `dsearch` or `walk`. |
 | `model.dim` | `768` | MRL: 128/256/512/768. Rebuild with `--full` to change. |
