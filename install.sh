@@ -645,6 +645,7 @@ install_alkali() {
     ok "Backed up existing binary to $BACKUP_BIN"
   fi
   run install -Dm755 "$TMP_DIR/alkali" "$existing"
+  if [ "$DRY_RUN" = 1 ]; then return 0; fi
   BINARY_INSTALLED=1
   ok "Installed $existing"
   case ":$PATH:" in
