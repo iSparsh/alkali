@@ -317,6 +317,8 @@ pkg_name() {
       case "$PM" in
         pacman) echo "base-devel" ;;
         apt) echo "build-essential" ;;
+        dnf|zypper) echo "gcc gcc-c++ make" ;;
+        apk) echo "build-base" ;;
         *) echo "build-essential" ;;
       esac ;;
     curl) echo "curl" ;;
@@ -347,7 +349,11 @@ pkg_name() {
       esac ;;
     cmake) echo "cmake" ;;
     pkgconfig)
-      case "$PM" in pacman) echo "pkgconf" ;; *) echo "pkg-config" ;; esac ;;
+      case "$PM" in
+        pacman) echo "pkgconf" ;;
+        dnf) echo "pkgconf-pkg-config" ;;
+        *) echo "pkg-config" ;;
+      esac ;;
     curl-dev)
       case "$PM" in
         pacman) echo "curl" ;;
@@ -495,7 +501,9 @@ install_llama() {
     [ -n "$LLAMA_BIN" ] && return 0
   fi
   info "No usable llama package found; building llama.cpp from source"
-  pkg_install "$(pkg_name base)" "$(pkg_name cmake)" "$(pkg_name pkgconfig)" "$(pkg_name curl-dev)" "$(pkg_name git)"
+  local build_pkgs=()
+  read -r -a build_pkgs <<<"$(pkg_name base) $(pkg_name cmake) $(pkg_name pkgconfig) $(pkg_name curl-dev) $(pkg_name git)"
+  pkg_install "${build_pkgs[@]}"
   local script="$SRC_DIR/scripts/setup-llama.sh"
   [ -x "$script" ] || die "missing $script"
   if [ "$DRY_RUN" = 1 ]; then
@@ -689,7 +697,7 @@ install_models() {
     say "  + download $url_mm -> $MMPROJ_MODEL"
     return 0
   fi
-  if [ "$need_text" = 1 ] && [ "$need_mm" = 1 ] && [ -n "$CURL" ] && "$CURL" --version 2>/dev/null | grep -q -- '--parallel'; then
+  if [ "$need_text" = 1 ] && [ "$need_mm" = 1 ] && [ -n "$CURL" ] && "$CURL" --help all 2>/dev/null | grep -q -- '--parallel'; then
     info "Downloading both model files in parallel"
     if ! "$CURL" -fL --retry 3 --connect-timeout 20 --parallel --parallel-max 2 --progress-bar \
       -o "$tmp_text" "$url_text" -o "$tmp_mm" "$url_mm"; then
