@@ -28,6 +28,10 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y shellcheck
           shellcheck install.sh uninstall.sh scripts/*.sh
+      - name: installer dry-run
+        run: ./install.sh --dry-run --yes --no-index --no-keybind
+      - name: uninstaller dry-run
+        run: ./uninstall.sh --dry-run --yes
 
   qml:
     runs-on: ubuntu-latest
