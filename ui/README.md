@@ -12,6 +12,8 @@ alkali gui
 
 `alkali gui` starts a loopback-only API on an ephemeral port, passes
 `ALKALI_API_URL` and `ALKALI_API_TOKEN` to Quickshell, and launches this config.
+The installer copies `shell.qml` to `$XDG_DATA_HOME/alkali/ui`, so the command
+works outside the source checkout. `--ui /path/to/config` overrides it.
 Closing the window (or Escape) stops the API and the embedding server.
 
 ## Window

@@ -37,7 +37,7 @@ func newGUICmd() *cobra.Command {
 			if err != nil {
 				return errors.New("quickshell not found; install quickshell to use `alkali gui`")
 			}
-			ui, err := resolveUIDir(uiDir)
+			ui, err := resolveUIDir(uiDir, cfg.Index.DataDir)
 			if err != nil {
 				return err
 			}
@@ -82,7 +82,7 @@ func newGUICmd() *cobra.Command {
 	return cmd
 }
 
-func resolveUIDir(flag string) (string, error) {
+func resolveUIDir(flag, dataDir string) (string, error) {
 	check := func(dir string) (string, bool) {
 		if dir == "" {
 			return "", false
@@ -105,10 +105,13 @@ func resolveUIDir(flag string) (string, error) {
 	if dir, ok := check("ui"); ok {
 		return dir, nil
 	}
+	if dir, ok := check(filepath.Join(dataDir, "ui")); ok {
+		return dir, nil
+	}
 	if exe, err := os.Executable(); err == nil {
 		if dir, ok := check(filepath.Join(filepath.Dir(exe), "..", "ui")); ok {
 			return dir, nil
 		}
 	}
-	return "", errors.New("cannot find ui/shell.qml; pass --ui /path/to/alkali/ui")
+	return "", fmt.Errorf("cannot find ui/shell.qml; install it with the Alkali installer or pass --ui /path/to/alkali/ui")
 }

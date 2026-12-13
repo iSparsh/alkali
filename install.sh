@@ -654,6 +654,15 @@ install_alkali() {
   esac
 }
 
+install_ui() {
+  local src="$SRC_DIR/ui"
+  [ -f "$src/shell.qml" ] || die "missing $src/shell.qml"
+  ensure_dir "$DATA_DIR/ui" "UI directory"
+  run install -Dm644 "$src/shell.qml" "$DATA_DIR/ui/shell.qml"
+  if [ "$DRY_RUN" = 1 ]; then return 0; fi
+  ok "Installed UI: $DATA_DIR/ui"
+}
+
 configure_llama() {
   if [ -z "$LLAMA_BIN" ]; then return 0; fi
   if [ -f "$CONFIG_FILE" ]; then
@@ -830,6 +839,7 @@ write_manifest() {
     printf 'data\t%s\n' "$DATA_DIR"
     printf 'state\t%s\n' "$STATE_DIR"
     printf 'runtime\t%s\n' "$RUNTIME_DIR"
+    printf 'ui\t%s\n' "$DATA_DIR/ui"
     printf 'backup\t%s\n' "$BACKUP_BIN"
     printf 'llama\t%s\n' "$LLAMA_BIN"
     printf 'llama_src\t%s\n' "$LLAMA_SRC"
@@ -910,6 +920,7 @@ main() {
   SRC_DIR=""
   build_alkali
   install_alkali
+  install_ui
 
   if ! install_llama; then
     FAILED=1
