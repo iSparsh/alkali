@@ -295,6 +295,7 @@ alkali eval --queries queries.json --failures
 
 alkali server start|stop|status   # start is explicit and stays running
 alkali serve                      # local HTTP/JSON API on 127.0.0.1:18081
+alkali gui                        # Quickshell desktop window (uses the API)
 alkali model install|status
 ```
 
@@ -339,6 +340,29 @@ Endpoints: `GET /v1/health`, `/v1/status`, `/v1/preview`, `/v1/folders`,
 The API binds loopback by default, requires a bearer token (written with mode
 0600 under the runtime directory), and keeps one warm searcher/server for the
 life of `alkali serve`. `--no-auth` is available for local development only.
+
+### Desktop window
+
+`alkali gui` starts an in-process loopback API and launches the Quickshell
+window in [`ui/`](ui/). The API and QML layers stay separate; the window only
+speaks HTTP/JSON.
+
+```sh
+git submodule update --init --recursive   # fetch dux-qml-common
+alkali gui
+```
+
+The QML layer imports `dux-qml-common` (DCommon), the MIT-licensed shared
+library used by Dux Shell, Dux Files and other Dux apps. It is a normal
+`FloatingWindow`, not a layer-shell overlay. On Hyprland, add a DMS-managed
+window rule once:
+
+```sh
+dms config windowrules add hyprland \
+  '{"name":"Alkali","enabled":true,"matchCriteria":{"appId":"^(dev\\.alkali\\.shell)$"},"actions":{"openFloating":true,"sizeWidth":"1080","sizeHeight":"720"}}'
+```
+
+See [`ui/README.md`](ui/README.md) for the UI notes and removal command.
 
 ---
 

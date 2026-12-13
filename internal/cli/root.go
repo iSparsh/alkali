@@ -41,6 +41,7 @@ func Execute() error {
 		newInitCmd(),
 		newSetupCmd(),
 		newServeCmd(),
+		newGUICmd(),
 		newIndexCmd(),
 		newSearchCmd(),
 		newStatusCmd(),
