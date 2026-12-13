@@ -1,0 +1,25 @@
+# build
+/bin/
+/dist/
+.work/
+*.test
+coverage.out
+*.prof
+
+# runtime data
+*.db
+*.db-shm
+*.db-wal
+vectors.bin
+*.gguf
+
+# generated testbed
+/testdata/testbed/
+/testdata/testbed.config.toml
+/testdata/testbed.queries.json
+
+# editor
+.idea/
+.vscode/
+*.swp
+.DS_Store

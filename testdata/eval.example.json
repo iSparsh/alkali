@@ -1,0 +1,11 @@
+[
+  {"query": "last year tax return", "expect": ["tax-return", "Form1NPR"]},
+  {"query": "diffusion final report", "expect": ["final-report"]},
+  {"query": "pasta recipe with basil", "expect": ["pasta"]},
+  {"query": "lease clause about pets", "expect": ["lease.pdf"]},
+  {"query": "grad school application deadline tracker", "expect": ["Application Tracker"]},
+  {"query": "screenshot of find and replace", "expect": ["find-and-replace-screenshot"]},
+  {"query": "a dog on a beach photo", "expect": ["dog-beach"]},
+  {"query": "video with a test pattern", "expect": ["pattern.mp4"]},
+  {"query": "code: retry a failed call with backoff", "expect": ["retry.go"]}
+]

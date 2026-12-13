@@ -1,0 +1,331 @@
+# Alkali
+
+Local, multimodal semantic search for the files already on your machine.
+Ask for *"last year's tax return"* or *"the diffusion final report"* and get
+the file, the page, or the moment in an audio/video file.
+
+Alkali is the intelligence layer, not a UI. It builds a semantic index over
+text, PDFs, images, audio and video, and fuses it with the keyword index that
+[dsearch](https://github.com/duxlabs-dev/dux-search) already maintains.
+
+**Status:** working core (Linux). Text, PDF, image, OCR, audio and video paths
+are implemented, tested, and measured on a real home directory. There is no
+GUI yet.
+
+---
+
+## How it works
+
+```
+             dsearch metastore ──┐
+             filesystem walk ────┤→ candidate files
+                                 │
+  ┌──────────────────────────────▼──────────────────────────────┐
+  │ representation plan (per file)                              │
+  │  full text · code · structured sample · PDF pages ·          │
+  │  image+OCR · media windows · metadata-only                 │
+  └──────────────────────────────┬──────────────────────────────┘
+                                 │
+             ┌───────────────────▼───────────────────┐
+             │ EmbeddingGemma 2 (llama.cpp, Q8_0)    │
+             │ one 768-d space: text, image, audio   │
+             └───────────────────┬───────────────────┘
+                                 │
+        SQLite metadata + flat memory-mapped vectors + dedup hashes
+                                 │
+  query ──► deterministic parser ──► query embedding ──► SIMD scan
+            (time, type, code)          │
+                                        ├── dsearch keyword channel
+                                        ├── filename/title channel
+                                        └── reciprocal-rank fusion + boosts
+                                 │
+                          files, pages, timestamps
+```
+
+### Why EmbeddingGemma 2
+
+[EmbeddingGemma 2](https://huggingface.co/google/embeddinggemma-2) is a 740M
+parameter open model (Apache 2.0) that maps text, code, images, audio and video
+into **one shared 768-dimensional space**. That is the property that makes
+"a dog on the beach" match a photo and "where they talk about sleep" match a
+recording without a pipeline of separate captioning, ASR and text models.
+
+It is small enough for a laptop GPU and accurate enough for real use:
+
+| Modality | Benchmark | Score |
+|---|---|---|
+| Text | MTEB multilingual v2 | 61.36 |
+| Code | MTEB code | 78.68 |
+| Image | MIEB lite | 65.67 |
+| Visual docs | MMEB v2 VisDoc | 67.84 |
+| Video | MMEB v2 Video | 50.67 |
+| Audio | MSEB retrieval | 69.54 |
+
+Alkali runs the **Q8_0** GGUF (295 MiB text + 530 MiB vision/audio projector).
+Q8 is used instead of a smaller quant because on a local corpus the model is not
+the bottleneck, and quantized vectors are only comparable when the whole index
+was built with the same file. The model supports Matryoshka truncation to
+512/256/128 dimensions; Alkali defaults to 768 for quality and supports
+`model.dim` for storage-constrained setups.
+
+Other models considered:
+
+| Model | Why not the default |
+|---|---|
+| Jina Embeddings v4 / Qwen3-VL-Embedding | Stronger on some document benchmarks, but 2–10× the compute and memory; a 3.8B model is tight on an 8 GB laptop GPU. |
+| ColPali / ColQwen | Excellent PDF page retrieval, but multi-vector storage is 10–100× larger and the model is separate from text/audio. |
+| CLIP/SigLIP + text embedder | Two spaces mean cross-modal search needs a captioning/translation step. |
+| Generative VLMs (LFM3-VL, Qwen-VL) | They describe images; they do not produce one embedding per input. Wrong tool for retrieval. |
+
+The embedding server is llama.cpp. Strata is a good serving engine, but the
+upstream llama.cpp `llama-server` is the path with verified
+EmbeddingGemma 2 multimodal `/v1/embeddings` support. Any OpenAI-compatible
+server that accepts the same content parts can be used by setting
+`model.host`, `model.port`, and `model.auto_start = false`.
+
+### Why this index shape
+
+- **No ANN by default.** A 768-d float32 vector is 3 KiB. 100k chunks is about
+  300 MB and a SIMD scan is a few milliseconds. Exact brute force is simpler
+  and better than HNSW at this scale. The scan is parallel and uses AVX2 via
+  `vek`; the measured dot product is **~75 ns** for 768 floats.
+- **SQLite + a flat vector file.** Metadata, chunks, hashes and timings live in
+  SQLite. Vectors live in an append-only, 64-byte-aligned, memory-mapped file.
+  There is no vector database to operate, and backtraces are inspectable.
+- **Representation plans, not magic caps.** Every file gets an explicit plan
+  (`full_text`, `structured_sample`, `pdf_pages`, `image_ocr`, `media_windows`,
+  `metadata_only`). The plan and its reason are stored, shown by
+  `alkali inspect`, and audited by `alkali lint`.
+- **Dedup.** Identical chunks (PDF headers, license blocks, repeated rows) share
+  one vector. The measured reuse on a real corpus is ~5%, and it removes the
+  worst boilerplate duplication.
+- **Hybrid retrieval.** Semantic similarity is excellent at meaning and bad at
+  invoice numbers. dsearch's Bleve index supplies exact words; a local filename
+  channel supplies names; reciprocal-rank fusion combines them; time and type
+  hints act as soft boosts.
+
+### Query understanding
+
+`last year tax return` becomes:
+
+- semantic query: `tax return 2025` (the resolved year is added)
+- soft time window: `2025-01-01 .. 2026-01-01`
+- time boost for files in that window, plus a smaller boost for files whose
+  name mentions 2025
+
+`diffusion final report` stays semantic. `tax return pdf` adds a hard `.pdf`
+filter. `code: retry a failed call with backoff` switches to source-code
+search. Quoted phrases are kept for exact matching. The parser is deterministic
+and takes microseconds; it is not an LLM call.
+
+### dsearch integration
+
+Alkali does **not** reimplement file discovery. With
+`candidate.source = "auto"` it unions:
+
+1. paths from dsearch's bbolt metastore (`~/.cache/danksearch/meta.db`), which
+   already respects dsearch's roots and exclusions, and
+2. a bounded filesystem walk (default depth 6), so newly created files are not
+   missed between dsearch syncs.
+
+At query time it calls `dsearch search <query> --json` as the keyword channel.
+If dsearch is not running, the channel is skipped with a warning and semantic
+search still works. Alkali only reads dsearch's data; it never mutates the
+dsearch index.
+
+---
+
+## Quick start
+
+### Dependencies
+
+- Linux, Go 1.26+
+- `llama.cpp` built with EmbeddingGemma 2 support
+- poppler (`pdftotext`, `pdftoppm`, `pdfinfo`)
+- ffmpeg / ffprobe
+- Tesseract + `eng.traineddata` (optional, for text inside screenshots)
+- dsearch (optional, recommended)
+
+On Debian/Ubuntu:
+
+```sh
+sudo apt install build-essential cmake git golang poppler-utils ffmpeg tesseract-ocr
+```
+
+### Build and install
+
+```sh
+git clone <this repo> alkali && cd alkali
+scripts/setup-llama.sh          # builds llama-server into ~/.local/share/alkali/src
+go build -o bin/alkali ./cmd/alkali
+bin/alkali init                 # writes ~/.config/alkali/config.toml
+bin/alkali model install        # 825 MiB model + OCR data
+bin/alkali index                # incremental; resumable
+bin/alkali search "last year tax return"
+```
+
+To use the locally built engine explicitly:
+
+```sh
+bin/alkali init --llama ~/.local/share/alkali/src/llama.cpp/build/bin/llama-server
+```
+
+If you already have `llama-server` on `PATH` with EmbeddingGemma 2 support, no
+build is needed. The old `~/.unsloth` build may not include the model
+architecture; `bin/alkali server start` will print the engine log if it fails.
+
+### Commands
+
+```sh
+alkali index                     # incremental scan
+alkali index --full              # wipe and rebuild (also compacts vectors)
+alkali index --ext .pdf,.docx    # subset, useful for a first pass
+alkali index --dry-run --json    # see counts before work
+alkali index --watch             # rescan on an interval
+
+alkali search "diffusion final report"
+alkali search "dog on a beach" --type image
+alkali search "budget spreadsheet" --ext xlsx --limit 5
+alkali search "last year tax return" --after 2025-01-01 --before 2027-01-01
+alkali search "code: retry with backoff" --debug
+
+alkali status                    # files, chunks, vectors, model, server
+alkali inspect <path>            # why a file was indexed this way, and its chunks
+alkali lint                      # capped files, errors, metadata-only, dedup ratio
+alkali eval --queries queries.json --failures
+
+alkali server start|stop|status
+alkali model install|status
+```
+
+All commands accept `--json`. `alkali search --debug` prints the parsed query,
+the resolved time window, channel ranks, and per-stage timings.
+
+---
+
+## Evaluation
+
+Retrieval quality is measured, not asserted. `alkali eval` takes a JSON file:
+
+```json
+[
+  {"query": "last year tax return", "expect": ["2025-Form1NPR"]},
+  {"query": "screenshot of find and replace", "expect": ["2026-12-07_21-59-14"]},
+  {"query": "openmp tasking lecture", "expect": ["openmp-tasking"]}
+]
+```
+
+and reports recall@1/5/10, MRR, and p50/p95 latency. The development set below
+was 10 real queries against 502 real files / 7,434 chunks (Desktop, Documents,
+screenshots):
+
+| Metric | Result |
+|---|---|
+| recall@1 | 0.80 |
+| recall@5 | 1.00 |
+| recall@10 | 1.00 |
+| MRR | 0.87 |
+| p50 latency | 34–77 ms |
+| indexing throughput | 4–6 files/s (text/PDF), 0.4 files/s with OCR |
+
+The one recall@1 miss was a visual ER diagram; it ranked #2 behind a SQL notes
+file. That is the expected signal for a reranker or a visual-document model,
+not a reason to add more heuristics.
+
+### What to tune, and what not to
+
+Published chunking studies in 2026 found that simple structure-aware or
+fixed-window chunking matches or beats semantic/LLM chunking on corpus
+retrieval; chunk size and parsing quality matter more than the splitter. Alkali
+therefore uses:
+
+- structure-aware boundaries (paragraphs, pages, slides, sheets, functions),
+- 1,200-character chunks with 200-character overlap,
+- title + path context in the document prefix,
+- and **evaluation** before changing those numbers.
+
+Recommended process for a new corpus:
+
+1. Label 20–30 real queries with the path that should answer them.
+2. Run `alkali eval` and keep the misses.
+3. Change one variable at a time (chunk size, overlap, semantic string handling,
+   dim, fusion weights).
+4. Keep the change only if recall/MRR improves on the held-out queries.
+
+Tests cover invariants (UTF-8 validity, chunk bounds, query parsing, storage,
+wire formats, end-to-end indexing with a fake embedder) and fuzz the chunker,
+structured sampler and parser. They do not encode arbitrary thresholds as
+expectations.
+
+---
+
+## Configuration
+
+The generated config is at `~/.config/alkali/config.toml`; see
+[`config.example.toml`](config.example.toml). Important knobs:
+
+| Key | Default | Notes |
+|---|---|---|
+| `index.roots` | `["~"]` | Directories to index. |
+| `index.max_depth` | `6` | Bounds filesystem walks. |
+| `index.skip_hidden` | `true` | Skips dotfiles and dot-directories. |
+| `index.max_text_bytes` | 8 MiB | Larger text is sampled, not fully embedded. |
+| `index.max_chunks_per_file` | 512 | Global safety ceiling; plans have smaller budgets. |
+| `index.ocr` | `true` | Tesseract text from images. |
+| `candidate.source` | `auto` | `auto` = dsearch ∪ walk; also `dsearch` or `walk`. |
+| `model.dim` | `768` | MRL: 128/256/512/768. Rebuild with `--full` to change. |
+| `model.port` | `18080` | Avoids the common 8080. |
+| `search.chunk_top_k` | 200 | Chunk candidates before file aggregation. |
+| `search.rrf_k` | 60 | Reciprocal-rank-fusion constant. |
+| `search.lexical_weight` | 0.65 | dsearch channel weight. |
+
+---
+
+## Performance and resource use
+
+On the development machine (RTX 4060 Laptop 8 GB, i7-13700HX):
+
+- Model + projector resident: ~2.3 GB VRAM.
+- Query embedding: ~15–40 ms; total search p50 34–77 ms.
+- 768-float dot product: **75 ns** single-thread (`BenchmarkDot768`).
+- Text indexing: 4–6 files/s; OCR images: ~0.4 files/s.
+- Storage: ~3 KiB per chunk (768-d float32). 7,434 chunks = 20.8 MiB.
+
+The vector scan is parallel across cores. At 100k chunks it is still a few
+milliseconds; at >1M chunks an ANN layer (HNSW/usearch) becomes worth adding.
+That is a deliberate threshold, not a premature dependency.
+
+## Privacy
+
+Everything runs locally. The only network calls are the one-time model/OCR
+download and the optional dsearch process (local socket). No telemetry, no
+accounts, no uploads. The index and logs live under `~/.local/share/alkali`.
+
+## Limitations
+
+- Linux-first. The vector mmap and server management are Unix-specific.
+- OCR quality depends on Tesseract and language data; only `eng` is downloaded
+  by default (add more files to `~/.local/share/alkali/tessdata`).
+- Scanned PDFs are rasterized up to a per-file budget; a 1,000-page scan is
+  sampled, not fully embedded.
+- Timestamps use filesystem mtime. EXIF capture dates are not yet used.
+- No reranker yet; top-k recall is high, but top-1 can lose to a strong lexical
+  match. A small cross-encoder is the next quality lever.
+- Near-duplicate images (slightly different screenshots) are embedded
+  separately; only exact byte duplicates share a vector.
+- No GUI/HTTP API yet. The CLI and Go packages are the core.
+
+## Roadmap
+
+1. HTTP/JSON API and a thin UI.
+2. Reranker (small cross-encoder or EmbeddingGemma-based) for top-1 precision.
+3. Perceptual-hash dedup for screenshots and video frames.
+4. EXIF/creation-date metadata in the time channel.
+5. dsearch watcher event subscription instead of interval rescans.
+6. MRL 256-d index profile for large corpora; ANN past ~1M chunks.
+7. Optional contextual summaries (Anthropic-style) for long documents.
+8. Strata / OpenAI-compatible provider adapter.
+
+## License
+
+MIT. EmbeddingGemma 2 is Apache 2.0; llama.cpp is MIT. dsearch is MIT.

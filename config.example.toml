@@ -1,0 +1,81 @@
+# Alkali configuration.
+# Copy to ~/.config/alkali/config.toml, or run `alkali init`.
+# "~" and environment variables are expanded.
+
+[index]
+  # Directories to index. Use one line per root in TOML like:
+  # roots = ["~/Documents", "~/Projects", "~/Pictures"]
+  roots = ["~"]
+  data_dir = "~/.local/share/alkali"
+  # Directory basenames skipped anywhere in the tree.
+  exclude_dirs = [".git", ".hg", ".svn", "node_modules", "bower_components", ".npm", ".yarn", "site-packages", "__pycache__", ".venv", "venv", ".tox", ".pytest_cache", ".eggs", "dist", "build", "out", "bin", "obj", "target", "vendor", ".gradle", ".m2", "bundle", ".cache", ".next", ".nuxt", ".serverless", ".Trash", ".Trash-1000", "Library", ".cargo", ".rustup", ".pyenv", ".rbenv", ".nvm", ".composer", ".gem", ".idea", ".vscode", "pgdata", "pg_data", ".postgres", ".postgresql", ".mysql", ".mongodb", ".redis", "go", "proc", "sys", "dev"]
+  exclude_globs = ["*.tmp", "*.part", "*.crdownload"]
+  max_file_bytes = 268435456      # 256 MiB
+  max_media_bytes = 8589934592    # 8 GiB
+  max_text_bytes = 8388608        # 8 MiB; larger text is sampled
+  max_chunks_per_file = 512       # global safety ceiling
+  max_depth = 6                   # filesystem walk depth
+  follow_symlinks = false
+  skip_hidden = true
+  workers = 8                     # reserved for parallel extraction
+  ocr = true                      # Tesseract text from images
+  ocr_languages = "eng"
+  watch_interval = "5m"           # `alkali index --watch`
+  face_detect = false             # reserved
+
+[candidate]
+  # auto = dsearch metastore union a bounded filesystem walk
+  # dsearch = metastore only; walk = filesystem only
+  source = "auto"
+  dsearch_metastore = "~/.cache/danksearch/meta.db"
+
+[model]
+  # llama-server built with EmbeddingGemma 2 support.
+  # scripts/setup-llama.sh builds to:
+  #   ~/.local/share/alkali/src/llama.cpp/build/bin/llama-server
+  binary = "llama-server"
+  text_model = "~/.local/share/alkali/models/embeddinggemma-2-Q8_0.gguf"
+  mmproj = "~/.local/share/alkali/models/mmproj-embeddinggemma-2-Q8_0.gguf"
+  host = "127.0.0.1"
+  port = 18080
+  gpu_layers = 99
+  context = 8192
+  batch = 2048
+  ubatch = 2048
+  parallel = 1
+  # MRL width: 768, 512, 256 or 128. Rebuild with --full after changing.
+  dim = 768
+  auto_start = true
+  startup_timeout = 90
+  # extra_args = ["--flash-attn", "on"]
+
+[chunk]
+  text_chars = 1200
+  text_overlap = 200
+  code_lines = 80
+  code_overlap = 10
+  audio_window_sec = 30
+  audio_overlap_sec = 5
+  video_max_frames = 240
+  video_min_interval_ms = 1000
+  pdf_dpi = 150
+  pdf_page_image_min_chars = 40
+  max_pdf_pages = 500
+  max_video_duration_sec = 21600
+  max_audio_duration_sec = 10800
+
+[search]
+  chunk_top_k = 200
+  file_top_k = 20
+  rrf_k = 60
+  vector_weight = 1.0
+  lexical_weight = 0.65
+  filename_weight = 0.45
+  time_boost = 1.12
+  type_boost = 1.08
+  max_candidates = 400
+  lexical_enabled = true
+
+[dsearch]
+  binary = "dsearch"
+  timeout_ms = 4000

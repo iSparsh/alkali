@@ -1,0 +1,472 @@
+// Package config defines Alkali's on-disk configuration and defaults.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+
+	"github.com/BurntSushi/toml"
+)
+
+const (
+	// AppName is used for XDG directories.
+	AppName = "alkali"
+	// SchemaVersion is bumped when the metadata store layout changes.
+	SchemaVersion = 1
+	// EmbeddingDim is EmbeddingGemma 2's native output width.
+	EmbeddingDim = 768
+)
+
+// Config is the complete Alkali configuration.
+type Config struct {
+	Index     IndexConfig     `toml:"index"`
+	Candidate CandidateConfig `toml:"candidate"`
+	Model     ModelConfig     `toml:"model"`
+	Chunk     ChunkConfig     `toml:"chunk"`
+	Search    SearchConfig    `toml:"search"`
+	Dsearch   DsearchConfig   `toml:"dsearch"`
+
+	// Path is where this configuration was loaded from (not serialized).
+	Path string `toml:"-"`
+}
+
+type IndexConfig struct {
+	// Roots are the directories to index. "~" and environment variables expand.
+	Roots []string `toml:"roots"`
+	// DataDir holds the database, vectors, models and logs.
+	DataDir string `toml:"data_dir"`
+	// ExcludeDirs are directory basenames skipped anywhere in the tree.
+	ExcludeDirs []string `toml:"exclude_dirs"`
+	// ExcludeGlobs are matched against the full path and basename.
+	ExcludeGlobs []string `toml:"exclude_globs"`
+	// MaxFileBytes skips larger files. Media files have their own cap.
+	MaxFileBytes int64 `toml:"max_file_bytes"`
+	// MaxTextBytes bounds how much of a text-like file is read.
+	MaxTextBytes int64 `toml:"max_text_bytes"`
+	// MaxChunksPerFile caps vectors for one file.
+	MaxChunksPerFile int `toml:"max_chunks_per_file"`
+	// MaxDepth bounds filesystem walks (0 = unlimited).
+	MaxDepth int `toml:"max_depth"`
+	// MaxMediaBytes caps audio/video files.
+	MaxMediaBytes int64 `toml:"max_media_bytes"`
+	// FollowSymlinks is off by default to avoid loops.
+	FollowSymlinks bool `toml:"follow_symlinks"`
+	// SkipHidden skips dotfiles and dot-directories.
+	SkipHidden bool `toml:"skip_hidden"`
+	// Workers controls parallel extraction. Embedding is serialized by the model.
+	Workers int `toml:"workers"`
+	// OCR enables Tesseract text extraction from images.
+	OCR bool `toml:"ocr"`
+	// OCRLanguages is passed to tesseract, e.g. "eng".
+	OCRLanguages string `toml:"ocr_languages"`
+	// WatchInterval is how often `alkali index --watch` rescans, e.g. "5m".
+	WatchInterval string `toml:"watch_interval"`
+	// FaceDetect is reserved for future use.
+	FaceDetect bool `toml:"face_detect"`
+}
+
+type CandidateConfig struct {
+	// Source is "dsearch", "walk" or "auto". auto uses the dsearch metastore
+	// when it is readable and falls back to a filesystem walk.
+	Source string `toml:"source"`
+	// DsearchMetastore is dsearch's bbolt file list. The dsearch index path is
+	// usually ~/.cache/danksearch/index, so the metastore is one level up.
+	DsearchMetastore string `toml:"dsearch_metastore"`
+}
+
+type ModelConfig struct {
+	// Binary is the llama-server executable.
+	Binary string `toml:"binary"`
+	// TextModel is the EmbeddingGemma 2 GGUF.
+	TextModel string `toml:"text_model"`
+	// MMProj is the vision+audio projector GGUF. Empty disables media.
+	MMProj string `toml:"mmproj"`
+	// Host and Port are where llama-server listens.
+	Host string `toml:"host"`
+	Port int    `toml:"port"`
+	// GPULayers is passed as -ngl. 99 means "all".
+	GPULayers int `toml:"gpu_layers"`
+	// Context is the server context size.
+	Context int `toml:"context"`
+	// Batch and UBatch are llama.cpp batch sizes.
+	Batch  int `toml:"batch"`
+	UBatch int `toml:"ubatch"`
+	// Parallel request slots. Keep 1 for embeddings; the client also queues.
+	Parallel int `toml:"parallel"`
+	// Dim is the stored vector width. Must be 128/256/512/768 for MRL.
+	Dim int `toml:"dim"`
+	// AutoStart starts llama-server on demand for index/search.
+	AutoStart bool `toml:"auto_start"`
+	// StartupTimeout seconds.
+	StartupTimeout int `toml:"startup_timeout"`
+	// ExtraArgs are appended to the llama-server command line.
+	ExtraArgs []string `toml:"extra_args"`
+}
+
+type ChunkConfig struct {
+	TextChars            int `toml:"text_chars"`
+	TextOverlap          int `toml:"text_overlap"`
+	CodeLines            int `toml:"code_lines"`
+	CodeOverlap          int `toml:"code_overlap"`
+	AudioWindow          int `toml:"audio_window_sec"`
+	AudioOverlap         int `toml:"audio_overlap_sec"`
+	VideoMaxFrames       int `toml:"video_max_frames"`
+	VideoMinIntervalMS   int `toml:"video_min_interval_ms"`
+	PDFDPI               int `toml:"pdf_dpi"`
+	PDFPageImageMinChars int `toml:"pdf_page_image_min_chars"`
+	MaxPDFPages          int `toml:"max_pdf_pages"`
+	MaxVideoDurationSec  int `toml:"max_video_duration_sec"`
+	MaxAudioDurationSec  int `toml:"max_audio_duration_sec"`
+}
+
+type SearchConfig struct {
+	// ChunkTopK is how many chunks the vector channel retrieves.
+	ChunkTopK int `toml:"chunk_top_k"`
+	// FileTopK is how many files are returned.
+	FileTopK int `toml:"file_top_k"`
+	// RRFK is the reciprocal-rank-fusion constant.
+	RRFK int `toml:"rrf_k"`
+	// Weights for each channel.
+	VectorWeight   float64 `toml:"vector_weight"`
+	LexicalWeight  float64 `toml:"lexical_weight"`
+	FilenameWeight float64 `toml:"filename_weight"`
+	// TimeBoost multiplies scores when a file's mtime matches the query time.
+	TimeBoost float64 `toml:"time_boost"`
+	// TypeBoost multiplies scores when the file type matches a query hint.
+	TypeBoost float64 `toml:"type_boost"`
+	// MaxCandidates limits the fused candidate pool.
+	MaxCandidates int `toml:"max_candidates"`
+	// LexicalEnabled enables the dsearch channel.
+	LexicalEnabled bool `toml:"lexical_enabled"`
+}
+
+type DsearchConfig struct {
+	Binary string `toml:"binary"`
+	// TimeoutMS bounds the lexical search subprocess.
+	TimeoutMS int `toml:"timeout_ms"`
+}
+
+// Load reads configPath, applying defaults for missing values.
+func Load(configPath string) (*Config, error) {
+	if configPath == "" {
+		configPath = DefaultPath()
+	}
+	cfg := Default()
+	if _, err := os.Stat(configPath); err == nil {
+		if _, err := toml.DecodeFile(configPath, cfg); err != nil {
+			return nil, fmt.Errorf("parse %s: %w", configPath, err)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	cfg.Path = configPath
+	cfg.normalize()
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	return cfg, nil
+}
+
+// DefaultPath is the user configuration file.
+func DefaultPath() string {
+	if x := os.Getenv("ALKALI_CONFIG"); x != "" {
+		return ExpandPath(x)
+	}
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		dir = filepath.Join(homeDir(), ".config")
+	}
+	return filepath.Join(dir, AppName, "config.toml")
+}
+
+// DefaultDataDir is the XDG data directory.
+func DefaultDataDir() string {
+	if x := os.Getenv("ALKALI_DATA_DIR"); x != "" {
+		return ExpandPath(x)
+	}
+	if x := os.Getenv("XDG_DATA_HOME"); x != "" {
+		return filepath.Join(x, AppName)
+	}
+	return filepath.Join(homeDir(), ".local", "share", AppName)
+}
+
+// Default returns a fully populated configuration.
+func Default() *Config {
+	data := DefaultDataDir()
+	llama := findLlamaServer()
+	return &Config{
+		Index: IndexConfig{
+			Roots:            []string{homeDir()},
+			DataDir:          data,
+			ExcludeDirs:      defaultExcludes(),
+			ExcludeGlobs:     []string{"*.tmp", "*.part", "*.crdownload"},
+			MaxFileBytes:     256 << 20,
+			MaxTextBytes:     8 << 20,
+			MaxChunksPerFile: 512,
+			MaxDepth:         6,
+			MaxMediaBytes:    8 << 30,
+			FollowSymlinks:   false,
+			SkipHidden:       true,
+			Workers:          min(8, max(2, runtime.NumCPU())),
+			OCR:              true,
+			OCRLanguages:     "eng",
+			WatchInterval:    "5m",
+		},
+		Candidate: CandidateConfig{
+			Source:           "auto",
+			DsearchMetastore: defaultDsearchMetastore(),
+		},
+		Model: ModelConfig{
+			Binary:         llama,
+			TextModel:      filepath.Join(data, "models", "embeddinggemma-2-Q8_0.gguf"),
+			MMProj:         filepath.Join(data, "models", "mmproj-embeddinggemma-2-Q8_0.gguf"),
+			Host:           "127.0.0.1",
+			Port:           18080,
+			GPULayers:      99,
+			Context:        8192,
+			Batch:          2048,
+			UBatch:         2048,
+			Parallel:       1,
+			Dim:            EmbeddingDim,
+			AutoStart:      true,
+			StartupTimeout: 90,
+		},
+		Chunk: ChunkConfig{
+			TextChars:            1200,
+			TextOverlap:          200,
+			CodeLines:            80,
+			CodeOverlap:          10,
+			AudioWindow:          30,
+			AudioOverlap:         5,
+			VideoMaxFrames:       240,
+			VideoMinIntervalMS:   1000,
+			PDFDPI:               150,
+			PDFPageImageMinChars: 40,
+			MaxPDFPages:          500,
+			MaxVideoDurationSec:  6 * 3600,
+			MaxAudioDurationSec:  3 * 3600,
+		},
+		Search: SearchConfig{
+			ChunkTopK:      200,
+			FileTopK:       20,
+			RRFK:           60,
+			VectorWeight:   1.0,
+			LexicalWeight:  0.65,
+			FilenameWeight: 0.45,
+			TimeBoost:      1.12,
+			TypeBoost:      1.08,
+			MaxCandidates:  400,
+			LexicalEnabled: true,
+		},
+		Dsearch: DsearchConfig{Binary: "dsearch", TimeoutMS: 4000},
+	}
+}
+
+func (c *Config) normalize() {
+	c.Index.DataDir = ExpandPath(c.Index.DataDir)
+	if c.Index.DataDir == "" {
+		c.Index.DataDir = DefaultDataDir()
+	}
+	for i, r := range c.Index.Roots {
+		c.Index.Roots[i] = ExpandPath(r)
+	}
+	c.Model.Binary = ExpandPath(c.Model.Binary)
+	c.Model.TextModel = ExpandPath(c.Model.TextModel)
+	c.Model.MMProj = ExpandPath(c.Model.MMProj)
+	c.Candidate.DsearchMetastore = ExpandPath(c.Candidate.DsearchMetastore)
+	if c.Index.Workers <= 0 {
+		c.Index.Workers = 4
+	}
+	if c.Index.MaxTextBytes <= 0 {
+		c.Index.MaxTextBytes = 8 << 20
+	}
+	if c.Index.MaxChunksPerFile <= 0 {
+		c.Index.MaxChunksPerFile = 512
+	}
+	if c.Model.Host == "" {
+		c.Model.Host = "127.0.0.1"
+	}
+	if c.Model.Port == 0 {
+		c.Model.Port = 18080
+	}
+	if c.Model.Dim == 0 {
+		c.Model.Dim = EmbeddingDim
+	}
+	if c.Model.Context <= 0 {
+		c.Model.Context = 8192
+	}
+	if c.Model.Batch <= 0 {
+		c.Model.Batch = 8192
+	}
+	if c.Model.UBatch <= 0 {
+		c.Model.UBatch = 2048
+	}
+	if c.Chunk.TextChars <= 0 {
+		c.Chunk.TextChars = 1200
+	}
+	if c.Chunk.TextOverlap < 0 {
+		c.Chunk.TextOverlap = 0
+	}
+	if c.Search.ChunkTopK <= 0 {
+		c.Search.ChunkTopK = 200
+	}
+	if c.Search.FileTopK <= 0 {
+		c.Search.FileTopK = 20
+	}
+	if c.Search.RRFK <= 0 {
+		c.Search.RRFK = 60
+	}
+}
+
+// Validate checks values that would otherwise fail late.
+func (c *Config) Validate() error {
+	if len(c.Index.Roots) == 0 {
+		return errors.New("index.roots is empty")
+	}
+	switch c.Candidate.Source {
+	case "", "auto", "dsearch", "walk":
+	default:
+		return fmt.Errorf("candidate.source: unknown %q (want auto, dsearch or walk)", c.Candidate.Source)
+	}
+	switch c.Model.Dim {
+	case 128, 256, 512, 768:
+	default:
+		return fmt.Errorf("model.dim: %d is not an MRL width (128, 256, 512, 768)", c.Model.Dim)
+	}
+	if c.Chunk.TextOverlap >= c.Chunk.TextChars {
+		return errors.New("chunk.text_overlap must be smaller than chunk.text_chars")
+	}
+	if c.Chunk.AudioOverlap >= c.Chunk.AudioWindow {
+		return errors.New("chunk.audio_overlap_sec must be smaller than audio_window_sec")
+	}
+	return nil
+}
+
+// EnsureDirs creates the data directory tree.
+func (c *Config) EnsureDirs() error {
+	for _, d := range []string{
+		c.Index.DataDir,
+		filepath.Join(c.Index.DataDir, "models"),
+		filepath.Join(c.Index.DataDir, "run"),
+		filepath.Join(c.Index.DataDir, "logs"),
+	} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// DBPath is the SQLite metadata database.
+func (c *Config) DBPath() string { return filepath.Join(c.Index.DataDir, "alkali.db") }
+
+// VectorPath is the append-only vector file.
+func (c *Config) VectorPath() string { return filepath.Join(c.Index.DataDir, "vectors.bin") }
+
+// RunDir holds the embedding server's pid and log.
+func (c *Config) RunDir() string { return filepath.Join(c.Index.DataDir, "run") }
+
+// LogDir holds logs.
+func (c *Config) LogDir() string { return filepath.Join(c.Index.DataDir, "logs") }
+
+// OCRDataDir holds optional Tesseract language data.
+func (c *Config) OCRDataDir() string { return filepath.Join(c.Index.DataDir, "tessdata") }
+
+// EmbeddingURL is the llama-server base URL.
+func (c *Config) EmbeddingURL() string {
+	return fmt.Sprintf("http://%s:%d", c.Model.Host, c.Model.Port)
+}
+
+// WriteDefault writes cfg to path, creating parents. It refuses to overwrite
+// unless force is set.
+func WriteDefault(cfg *Config, path string, force bool) error {
+	if path == "" {
+		path = DefaultPath()
+	}
+	if !force {
+		if _, err := os.Stat(path); err == nil {
+			return fmt.Errorf("%s already exists (use --force)", path)
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	var b strings.Builder
+	enc := toml.NewEncoder(&b)
+	if err := enc.Encode(cfg); err != nil {
+		return err
+	}
+	header := "# Alkali configuration. Secrets are never stored here.\n" +
+		"# Model: google/embeddinggemma-2 (Apache 2.0) via llama.cpp.\n\n"
+	return os.WriteFile(path, []byte(header+b.String()), 0o644)
+}
+
+// ExpandPath expands ~, $HOME and environment variables.
+func ExpandPath(p string) string {
+	if p == "" {
+		return ""
+	}
+	p = os.ExpandEnv(p)
+	if p == "~" {
+		return homeDir()
+	}
+	if strings.HasPrefix(p, "~/") {
+		return filepath.Join(homeDir(), p[2:])
+	}
+	return p
+}
+
+func homeDir() string {
+	h, err := os.UserHomeDir()
+	if err != nil {
+		return "."
+	}
+	return h
+}
+
+func defaultDsearchMetastore() string {
+	if x := os.Getenv("XDG_CACHE_HOME"); x != "" {
+		return filepath.Join(x, "danksearch", "meta.db")
+	}
+	return filepath.Join(homeDir(), ".cache", "danksearch", "meta.db")
+}
+
+func findLlamaServer() string {
+	if p, err := execLookPath("llama-server"); err == nil {
+		return p
+	}
+	candidates := []string{
+		filepath.Join(homeDir(), ".local", "share", AppName, "src", "llama.cpp", "build", "bin", "llama-server"),
+		filepath.Join(homeDir(), ".unsloth", "llama.cpp", "build", "bin", "llama-server"),
+		filepath.Join(homeDir(), ".local", "share", AppName, "bin", "llama-server"),
+		"/usr/local/bin/llama-server",
+		"/usr/bin/llama-server",
+	}
+	for _, p := range candidates {
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			return p
+		}
+	}
+	return "llama-server"
+}
+
+// execLookPath is a variable for tests.
+var execLookPath = exec.LookPath
+
+func defaultExcludes() []string {
+	return []string{
+		".git", ".hg", ".svn", "node_modules", "bower_components", ".npm", ".yarn",
+		"site-packages", "__pycache__", ".venv", "venv", ".tox", ".pytest_cache",
+		".eggs", "dist", "build", "out", "bin", "obj", "target", "vendor",
+		".gradle", ".m2", "bundle", ".cache", ".next", ".nuxt", ".serverless",
+		".Trash", ".Trash-1000", "Library", ".cargo", ".rustup", ".pyenv",
+		".rbenv", ".nvm", ".composer", ".gem", ".idea", ".vscode",
+		"pgdata", "pg_data", ".postgres", ".postgresql", ".mysql", ".mongodb",
+		".redis", "go", "proc", "sys", "dev",
+	}
+}

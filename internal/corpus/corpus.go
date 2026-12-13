@@ -1,0 +1,274 @@
+// Package corpus finds the files Alkali should index. dsearch's metastore is
+// the default source so both tools agree on what "the files on this system"
+// means; a bounded filesystem walk is the fallback.
+package corpus
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	bolt "go.etcd.io/bbolt"
+
+	"github.com/sparsh/alkali/internal/config"
+	"github.com/sparsh/alkali/internal/extract"
+	"github.com/sparsh/alkali/internal/store"
+)
+
+// Discover returns files under the configured roots, filtered and with fresh
+// stat information. The returned slice is sorted by path.
+func Discover(cfg *config.Config, source string) ([]extract.Source, error) {
+	if source == "" {
+		source = cfg.Candidate.Source
+	}
+	switch source {
+	case "dsearch":
+		paths, err := dsearchPaths(cfg)
+		if err != nil {
+			return nil, err
+		}
+		if len(paths) == 0 {
+			return nil, fmt.Errorf("dsearch metastore %s yielded no files", cfg.Candidate.DsearchMetastore)
+		}
+		return buildSources(cfg, paths), nil
+	case "walk":
+		paths, err := walkPaths(cfg)
+		if err != nil {
+			return nil, err
+		}
+		return buildSources(cfg, paths), nil
+	case "auto", "":
+		// Union: dsearch's list (respecting its exclusions) plus a fresh
+		// bounded walk, so files added since dsearch last synced still appear.
+		seen := map[string]struct{}{}
+		if paths, err := dsearchPaths(cfg); err == nil {
+			for p := range paths {
+				seen[p] = struct{}{}
+			}
+		}
+		if paths, err := walkPaths(cfg); err == nil {
+			for p := range paths {
+				seen[p] = struct{}{}
+			}
+		}
+		if len(seen) == 0 {
+			return nil, fmt.Errorf("no files found under %v", cfg.Index.Roots)
+		}
+		return buildSources(cfg, seen), nil
+	default:
+		return nil, fmt.Errorf("unknown candidate source %q", source)
+	}
+}
+
+func dsearchPaths(cfg *config.Config) (map[string]struct{}, error) {
+	path := cfg.Candidate.DsearchMetastore
+	if path == "" {
+		return nil, errors.New("dsearch metastore path is empty")
+	}
+	db, err := bolt.Open(path, 0o444, &bolt.Options{ReadOnly: true, Timeout: 2 * time.Second})
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	seen := map[string]struct{}{}
+	err = db.View(func(tx *bolt.Tx) error {
+		b := tx.Bucket([]byte("files"))
+		if b == nil {
+			return errors.New("dsearch metastore has no files bucket")
+		}
+		return b.ForEach(func(k, _ []byte) error {
+			p := string(k)
+			if !underRoots(p, cfg.Index.Roots) || excluded(cfg, p) {
+				return nil
+			}
+			seen[p] = struct{}{}
+			return nil
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return seen, nil
+}
+
+func walkPaths(cfg *config.Config) (map[string]struct{}, error) {
+	seen := map[string]struct{}{}
+	for _, root := range cfg.Index.Roots {
+		root = filepath.Clean(root)
+		st, err := os.Stat(root)
+		if err != nil || !st.IsDir() {
+			continue
+		}
+		err = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+			if err != nil {
+				return nil // unreadable subtree: keep going
+			}
+			if path == root {
+				return nil
+			}
+			name := d.Name()
+			if d.IsDir() {
+				if excludedDir(cfg, name) || (cfg.Index.SkipHidden && strings.HasPrefix(name, ".")) {
+					return filepath.SkipDir
+				}
+				if cfg.Index.MaxDepth > 0 {
+					if rel, err := filepath.Rel(root, path); err == nil {
+						if depth(rel) >= cfg.Index.MaxDepth {
+							return filepath.SkipDir
+						}
+					}
+				}
+				return nil
+			}
+			if d.Type()&os.ModeSymlink != 0 && !cfg.Index.FollowSymlinks {
+				return nil
+			}
+			if !d.Type().IsRegular() {
+				return nil
+			}
+			if excluded(cfg, path) {
+				return nil
+			}
+			seen[path] = struct{}{}
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return seen, nil
+}
+
+func buildSources(cfg *config.Config, paths map[string]struct{}) []extract.Source {
+	out := make([]extract.Source, 0, len(paths))
+	dataDir := filepath.Clean(cfg.Index.DataDir)
+	for p := range paths {
+		p = filepath.Clean(p)
+		if pathWithin(p, dataDir) {
+			continue
+		}
+		st, err := os.Stat(p)
+		if err != nil || !st.Mode().IsRegular() {
+			continue
+		}
+		kind, ext := extract.Detect(p)
+		rel := p
+		for _, root := range cfg.Index.Roots {
+			if r, err := filepath.Rel(root, p); err == nil && !strings.HasPrefix(r, "..") {
+				rel = r
+				break
+			}
+		}
+		title := Title(p)
+		if kind == store.KindCode {
+			// Keep the directory/package context for code retrieval.
+			title = strings.TrimSuffix(strings.ReplaceAll(rel, string(filepath.Separator), " "), ext)
+		}
+		out = append(out, extract.Source{
+			Path:    p,
+			Rel:     rel,
+			Title:   title,
+			Kind:    kind,
+			Ext:     ext,
+			Size:    st.Size(),
+			MtimeNS: st.ModTime().UnixNano(),
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	return out
+}
+
+// Title normalizes a filename into the "title" field the model expects.
+func Title(path string) string {
+	base := filepath.Base(path)
+	ext := filepath.Ext(base)
+	base = strings.TrimSuffix(base, ext)
+	repl := strings.NewReplacer("_", " ", "-", " ", ".", " ")
+	base = repl.Replace(base)
+	base = strings.Join(strings.Fields(base), " ")
+	if base == "" {
+		return filepath.Base(path)
+	}
+	return base
+}
+
+func underRoots(p string, roots []string) bool {
+	for _, r := range roots {
+		if pathWithin(p, r) {
+			return true
+		}
+	}
+	return false
+}
+
+func pathWithin(p, root string) bool {
+	p = filepath.Clean(p)
+	root = filepath.Clean(root)
+	if p == root {
+		return true
+	}
+	rel, err := filepath.Rel(root, p)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func excluded(cfg *config.Config, p string) bool {
+	if cfg.Index.SkipHidden {
+		rel := p
+		for _, r := range cfg.Index.Roots {
+			if x, err := filepath.Rel(r, p); err == nil && !strings.HasPrefix(x, "..") {
+				rel = x
+				break
+			}
+		}
+		for _, part := range strings.Split(rel, string(filepath.Separator)) {
+			if len(part) > 1 && strings.HasPrefix(part, ".") {
+				return true
+			}
+		}
+	}
+	base := filepath.Base(p)
+	if excludedDir(cfg, base) {
+		return true
+	}
+	for _, g := range cfg.Index.ExcludeGlobs {
+		if ok, _ := filepath.Match(g, base); ok {
+			return true
+		}
+		if ok, _ := filepath.Match(g, p); ok {
+			return true
+		}
+	}
+	return false
+}
+
+func excludedDir(cfg *config.Config, name string) bool {
+	for _, d := range cfg.Index.ExcludeDirs {
+		if name == d {
+			return true
+		}
+	}
+	return false
+}
+
+func depth(rel string) int {
+	if rel == "." || rel == "" {
+		return 0
+	}
+	return len(strings.Split(rel, string(filepath.Separator)))
+}
+
+// Summarize counts candidates by kind for progress output.
+func Summarize(files []extract.Source) map[store.Kind]int {
+	m := map[store.Kind]int{}
+	for _, f := range files {
+		m[f.Kind]++
+	}
+	return m
+}
