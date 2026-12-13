@@ -18,8 +18,9 @@ Find a file on a Linux machine by describing what is in it:
 The machine already has 20k+ files and a keyword index (dsearch). The missing
 piece is meaning and multimodality, not another file walker.
 
-Non-goals for this phase: UI, cloud sync, collaborative search, modifying or
-uploading files, replacing dsearch.
+Non-goals for the core: UI, cloud sync, collaborative search, modifying or
+uploading files, or replacing dsearch. The CLI, HTTP API and Quickshell window
+are separate clients.
 
 ## 2. Core and adapters
 
