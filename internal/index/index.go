@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cespare/xxhash/v2"
@@ -57,6 +58,9 @@ type indexer struct {
 	writer   *vecstore.Writer
 	out      io.Writer
 	stats    *Stats
+	statsMu  sync.Mutex
+	dbMu     sync.Mutex
+	outMu    sync.Mutex
 	start    time.Time
 	lastLine time.Time
 }
@@ -233,7 +237,7 @@ func Run(ctx context.Context, cfg *config.Config, opts Options, out io.Writer) (
 	if err := server.Ensure(ctx); err != nil {
 		return nil, err
 	}
-	client := embed.NewClientWithConcurrency(cfg.EmbeddingURL(), cfg.Model.Dim, max(1, cfg.Model.Parallel))
+	client := embed.NewClientWithConcurrency(cfg.EmbeddingURL(), cfg.Model.Dim, embed.ResolveParallel(cfg))
 	writer, err := vecstore.OpenWriter(cfg.VectorPath(), cfg.Model.Dim)
 	if err != nil {
 		return nil, fmt.Errorf("%w (try --full to rebuild the vector file)", err)
@@ -245,18 +249,47 @@ func Run(ctx context.Context, cfg *config.Config, opts Options, out io.Writer) (
 		fmt.Fprintf(out, "Indexing %d of %d files (%d unchanged, %d deleted, %d kinds).\n",
 			len(work), len(files), stats.Skipped, stats.Deleted, len(stats.Kinds))
 	}
-	for i, f := range work {
-		if err := ctx.Err(); err != nil {
-			return stats, err
-		}
-		if err := ix.process(ctx, f); err != nil {
-			stats.Failed++
-			if out != nil {
-				fmt.Fprintf(out, "\n  ! %s: %v\n", f.Path, err)
-			}
-		}
-		ix.progress(i+1, len(work), f)
+	workers := cfg.Index.Workers
+	if workers <= 0 {
+		workers = 4
 	}
+	if workers > len(work) {
+		workers = len(work)
+	}
+	if workers < 1 {
+		workers = 1
+	}
+	sem := make(chan struct{}, workers)
+	var wg sync.WaitGroup
+	var doneMu sync.Mutex
+	done := 0
+	for _, f := range work {
+		if err := ctx.Err(); err != nil {
+			break
+		}
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(f extract.Source) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			if err := ix.process(ctx, f); err != nil {
+				ix.statsMu.Lock()
+				stats.Failed++
+				ix.statsMu.Unlock()
+				if out != nil {
+					ix.outMu.Lock()
+					fmt.Fprintf(out, "\n  ! %s: %v\n", f.Path, err)
+					ix.outMu.Unlock()
+				}
+			}
+			doneMu.Lock()
+			done++
+			n := done
+			doneMu.Unlock()
+			ix.progress(n, len(work), f)
+		}(f)
+	}
+	wg.Wait()
 	if err := writer.Sync(); err != nil {
 		return stats, err
 	}
@@ -288,8 +321,13 @@ func Run(ctx context.Context, cfg *config.Config, opts Options, out io.Writer) (
 	return stats, nil
 }
 
+type preparedChunk struct {
+	part extract.Part
+	vec  []float32
+	key  string
+}
+
 func (ix *indexer) process(ctx context.Context, src extract.Source) error {
-	db := ix.db
 	plan := extract.PlanFor(src, ix.cfg)
 	budget := plan.MaxChunks
 	if b := ix.cfg.Index.MaxChunksPerFile; b > 0 && (budget <= 0 || b < budget) {
@@ -299,115 +337,34 @@ func (ix *indexer) process(ctx context.Context, src extract.Source) error {
 		budget = 1
 	}
 	started := time.Now()
-	if err := db.Begin(); err != nil {
-		return err
-	}
-	rollback := func() { _ = db.Rollback() }
-
 	file := &store.File{
 		Path: src.Path, Size: src.Size, MtimeNS: src.MtimeNS, Ext: src.Ext,
 		Kind: src.Kind, Title: src.Title, IndexedAt: time.Now().Unix(),
 		ChunkCount: 0, Status: "indexing", Plan: string(plan.Mode), Reason: plan.Reason,
 	}
-	id, err := db.UpsertFile(file)
-	if err != nil {
-		rollback()
-		return err
-	}
-	if err := db.DeleteFileChunks(id); err != nil {
-		rollback()
-		return err
-	}
 
-	ordinal := 0
-	chunks := 0
-	cached := 0
-	partFailures := 0
-	var embedNanos int64
+	var prepared []preparedChunk
 	type pendingPart struct {
 		part extract.Part
 		key  string
 	}
 	var pending []pendingPart
-
-	insertAt := func(part extract.Part, off int64) error {
-		if part.ExifTimeNS > 0 {
-			file.ExifTimeNS = part.ExifTimeNS
-		}
-		text := ""
-		if part.Modality == extract.ModalityText {
-			text = part.Text
-		}
-		_, err := db.InsertChunk(&store.Chunk{
-			FileID: id, Modality: string(part.Modality), Ordinal: ordinal,
-			Page: part.Page, StartMS: part.StartMS, EndMS: part.EndMS,
-			Text: text, VecOff: off,
-		})
-		if err == nil {
-			ordinal++
-			chunks++
-		}
-		return err
-	}
-
-	insertNew := func(part extract.Part, vec []float32, key string) error {
-		if part.ExifTimeNS > 0 {
-			file.ExifTimeNS = part.ExifTimeNS
-		}
-		off, err := ix.writer.Append(vec)
-		if err != nil {
-			return err
-		}
-		text := ""
-		if part.Modality == extract.ModalityText {
-			text = part.Text
-		}
-		chunkID, err := db.InsertChunk(&store.Chunk{
-			FileID: id, Modality: string(part.Modality), Ordinal: ordinal,
-			Page: part.Page, StartMS: part.StartMS, EndMS: part.EndMS,
-			Text: text, VecOff: off,
-		})
-		if err != nil {
-			return err
-		}
-		if key != "" {
-			_ = db.PutChunkHash(key, off, chunkID)
-		}
-		ordinal++
-		chunks++
-		return nil
-	}
+	partFailures := 0
+	var embedNanos int64
 
 	flushText := func() error {
 		if len(pending) == 0 {
 			return nil
 		}
-		// Exact-content dedup: boilerplate (PDF headers, license blocks,
-		// repeated table rows) shares one vector across files.
-		var fresh []pendingPart
-		var inputs []string
-		for _, p := range pending {
-			if off, _, ok, err := db.LookupChunkHash(p.key); err == nil && ok {
-				if err := insertAt(p.part, off); err != nil {
-					pending = nil
-					return err
-				}
-				cached++
-				continue
-			}
-			fresh = append(fresh, p)
-			inputs = append(inputs, embed.DocumentText(src.Title, p.part.Text))
-		}
-		pending = nil
-		if len(inputs) == 0 {
-			return nil
+		inputs := make([]string, len(pending))
+		for i, p := range pending {
+			inputs[i] = embed.DocumentText(src.Title, p.part.Text)
 		}
 		t0 := time.Now()
 		vecs, err := ix.client.EmbedTexts(ctx, inputs)
 		embedNanos += time.Since(t0).Nanoseconds()
 		if err != nil {
-			// One malformed passage should not sink the file. Retry singly.
-			for _, p := range fresh {
+			for _, p := range pending {
 				t0 = time.Now()
 				v, e := ix.client.EmbedText(ctx, embed.DocumentText(src.Title, p.part.Text))
 				embedNanos += time.Since(t0).Nanoseconds()
@@ -415,22 +372,20 @@ func (ix *indexer) process(ctx context.Context, src extract.Source) error {
 					partFailures++
 					continue
 				}
-				if err := insertNew(p.part, v, p.key); err != nil {
-					return err
-				}
+				prepared = append(prepared, preparedChunk{part: p.part, vec: v, key: p.key})
 			}
+			pending = nil
 			return nil
 		}
-		for i, p := range fresh {
-			if err := insertNew(p.part, vecs[i], p.key); err != nil {
-				return err
-			}
+		for i, p := range pending {
+			prepared = append(prepared, preparedChunk{part: p.part, vec: vecs[i], key: p.key})
 		}
+		pending = nil
 		return nil
 	}
 
 	sink := func(part extract.Part) error {
-		if chunks+len(pending) >= budget {
+		if len(prepared)+len(pending) >= budget {
 			return extract.ErrStop
 		}
 		switch part.Modality {
@@ -447,11 +402,6 @@ func (ix *indexer) process(ctx context.Context, src extract.Source) error {
 			if err := flushText(); err != nil {
 				return err
 			}
-			key := partHash(part)
-			if off, _, ok, err := db.LookupChunkHash(key); err == nil && ok {
-				cached++
-				return insertAt(part, off)
-			}
 			t0 := time.Now()
 			vec, err := ix.client.EmbedImage(ctx, part.Image, part.ImageMIME)
 			embedNanos += time.Since(t0).Nanoseconds()
@@ -459,15 +409,11 @@ func (ix *indexer) process(ctx context.Context, src extract.Source) error {
 				partFailures++
 				return nil
 			}
-			return insertNew(part, vec, key)
+			prepared = append(prepared, preparedChunk{part: part, vec: vec, key: partHash(part)})
+			return nil
 		case extract.ModalityAudio:
 			if err := flushText(); err != nil {
 				return err
-			}
-			key := partHash(part)
-			if off, _, ok, err := db.LookupChunkHash(key); err == nil && ok {
-				cached++
-				return insertAt(part, off)
 			}
 			t0 := time.Now()
 			vec, err := ix.client.EmbedAudio(ctx, part.Audio)
@@ -476,60 +422,42 @@ func (ix *indexer) process(ctx context.Context, src extract.Source) error {
 				partFailures++
 				return nil
 			}
-			return insertNew(part, vec, key)
+			prepared = append(prepared, preparedChunk{part: part, vec: vec, key: partHash(part)})
+			return nil
 		}
 		return nil
 	}
 
 	extractErr := extract.ExtractWithPlan(ctx, src, plan, ix.cfg, sink)
 	if err := flushText(); err != nil {
-		rollback()
-		_ = db.MarkError(src.Path, src.Size, src.MtimeNS, src.Ext, src.Kind, src.Title, err.Error())
+		ix.fail(src, err)
 		return err
 	}
 	if errors.Is(extractErr, extract.ErrSkip) {
-		file.Status = "skipped"
-		file.Reason = "skipped by policy (encrypted/locked/sensitive)"
-		file.ChunkCount = 0
-		file.IndexedAt = time.Now().Unix()
-		if _, err := db.UpsertFile(file); err != nil {
-			rollback()
-			return err
-		}
-		if err := db.Commit(); err != nil {
-			return err
-		}
-		ix.stats.Skipped++
-		return nil
+		return ix.commitSkipped(src, plan, file)
 	}
-	if extractErr != nil && !errors.Is(extractErr, extract.ErrStop) && chunks == 0 {
-		// Last resort: make the file findable by name rather than retrying the
-		// same unreadable format forever.
+	if extractErr != nil && !errors.Is(extractErr, extract.ErrStop) && len(prepared) == 0 {
 		fallback := extract.Part{Modality: extract.ModalityText, Text: src.Rel}
 		if v, e := ix.client.EmbedText(ctx, embed.DocumentText(src.Title, src.Rel)); e == nil {
-			if err := insertNew(fallback, v, partHash(fallback)); err == nil && chunks > 0 {
-				file.Reason = plan.Reason + "; name-only fallback"
-				extractErr = nil
-			}
+			prepared = append(prepared, preparedChunk{part: fallback, vec: v, key: partHash(fallback)})
+			file.Reason = plan.Reason + "; name-only fallback"
+			extractErr = nil
 		}
 	}
-	if extractErr != nil && !errors.Is(extractErr, extract.ErrStop) && chunks == 0 {
-		rollback()
-		_ = db.MarkError(src.Path, src.Size, src.MtimeNS, src.Ext, src.Kind, src.Title, extractErr.Error())
+	if extractErr != nil && !errors.Is(extractErr, extract.ErrStop) && len(prepared) == 0 {
+		ix.fail(src, extractErr)
 		return extractErr
 	}
-	if chunks == 0 {
-		rollback()
+	if len(prepared) == 0 {
 		err := fmt.Errorf("no content could be embedded")
-		_ = db.MarkError(src.Path, src.Size, src.MtimeNS, src.Ext, src.Kind, src.Title, err.Error())
+		ix.fail(src, err)
 		return err
 	}
 
-	file.ChunkCount = chunks
+	file.ChunkCount = len(prepared)
 	file.Status = "ok"
 	file.IndexedAt = time.Now().Unix()
 	file.Error = ""
-	file.Reused = cached
 	file.EmbedMS = embedNanos / int64(time.Millisecond)
 	file.ExtractMS = time.Since(started).Milliseconds() - file.EmbedMS
 	if file.ExtractMS < 0 {
@@ -538,6 +466,80 @@ func (ix *indexer) process(ctx context.Context, src extract.Source) error {
 	if errors.Is(extractErr, extract.ErrStop) {
 		file.Reason = plan.Reason + " (chunk budget reached)"
 	}
+	if err := ix.commit(file, prepared); err != nil {
+		ix.fail(src, err)
+		return err
+	}
+	ix.addStats(1, len(prepared), 0, partFailures, file.Reused)
+	return nil
+}
+
+// commit is the only database/vector writer. SQLite WAL still has one writer;
+// extraction and embedding run concurrently in workers, commits are serialized.
+func (ix *indexer) commit(file *store.File, prepared []preparedChunk) error {
+	ix.dbMu.Lock()
+	defer ix.dbMu.Unlock()
+	db := ix.db
+	if err := db.Begin(); err != nil {
+		return err
+	}
+	rollback := func() { _ = db.Rollback() }
+	id, err := db.UpsertFile(file)
+	if err != nil {
+		rollback()
+		return err
+	}
+	if err := db.DeleteFileChunks(id); err != nil {
+		rollback()
+		return err
+	}
+	ordinal, inserted, cached := 0, 0, 0
+	for _, p := range prepared {
+		if p.part.ExifTimeNS > 0 {
+			file.ExifTimeNS = p.part.ExifTimeNS
+		}
+		text := ""
+		if p.part.Modality == extract.ModalityText {
+			text = p.part.Text
+		}
+		if p.key != "" {
+			if off, _, ok, err := db.LookupChunkHash(p.key); err == nil && ok {
+				if _, err := db.InsertChunk(&store.Chunk{
+					FileID: id, Modality: string(p.part.Modality), Ordinal: ordinal,
+					Page: p.part.Page, StartMS: p.part.StartMS, EndMS: p.part.EndMS,
+					Text: text, VecOff: off,
+				}); err != nil {
+					rollback()
+					return err
+				}
+				ordinal++
+				inserted++
+				cached++
+				continue
+			}
+		}
+		off, err := ix.writer.Append(p.vec)
+		if err != nil {
+			rollback()
+			return err
+		}
+		chunkID, err := db.InsertChunk(&store.Chunk{
+			FileID: id, Modality: string(p.part.Modality), Ordinal: ordinal,
+			Page: p.part.Page, StartMS: p.part.StartMS, EndMS: p.part.EndMS,
+			Text: text, VecOff: off,
+		})
+		if err != nil {
+			rollback()
+			return err
+		}
+		if p.key != "" {
+			_ = db.PutChunkHash(p.key, off, chunkID)
+		}
+		ordinal++
+		inserted++
+	}
+	file.ChunkCount = inserted
+	file.Reused = cached
 	if _, err := db.UpsertFile(file); err != nil {
 		rollback()
 		return err
@@ -545,11 +547,54 @@ func (ix *indexer) process(ctx context.Context, src extract.Source) error {
 	if err := db.Commit(); err != nil {
 		return err
 	}
-	ix.stats.Indexed++
-	ix.stats.Chunks += int64(chunks)
-	ix.stats.Reused += int64(cached)
-	ix.stats.SkippedParts += int64(partFailures)
 	return nil
+}
+
+func (ix *indexer) commitSkipped(src extract.Source, plan extract.Plan, file *store.File) error {
+	ix.dbMu.Lock()
+	defer ix.dbMu.Unlock()
+	db := ix.db
+	if err := db.Begin(); err != nil {
+		return err
+	}
+	id, err := db.UpsertFile(file)
+	if err != nil {
+		_ = db.Rollback()
+		return err
+	}
+	if err := db.DeleteFileChunks(id); err != nil {
+		_ = db.Rollback()
+		return err
+	}
+	file.Status = "skipped"
+	file.Reason = "skipped by policy (encrypted/locked/sensitive)"
+	file.ChunkCount = 0
+	file.IndexedAt = time.Now().Unix()
+	if _, err := db.UpsertFile(file); err != nil {
+		_ = db.Rollback()
+		return err
+	}
+	if err := db.Commit(); err != nil {
+		return err
+	}
+	ix.addStats(0, 0, 1, 0, 0)
+	return nil
+}
+
+func (ix *indexer) fail(src extract.Source, err error) {
+	ix.dbMu.Lock()
+	defer ix.dbMu.Unlock()
+	_ = ix.db.MarkError(src.Path, src.Size, src.MtimeNS, src.Ext, src.Kind, src.Title, err.Error())
+}
+
+func (ix *indexer) addStats(indexed, chunks, skipped, failures, reused int) {
+	ix.statsMu.Lock()
+	defer ix.statsMu.Unlock()
+	ix.stats.Indexed += indexed
+	ix.stats.Chunks += int64(chunks)
+	ix.stats.Skipped += skipped
+	ix.stats.SkippedParts += int64(failures)
+	ix.stats.Reused += int64(reused)
 }
 
 func partHash(p extract.Part) string {
@@ -570,25 +615,32 @@ func (ix *indexer) progress(done, total int, src extract.Source) {
 		return
 	}
 	now := time.Now()
+	ix.statsMu.Lock()
 	if now.Sub(ix.lastLine) < 2*time.Second && done != total {
+		ix.statsMu.Unlock()
 		return
 	}
 	ix.lastLine = now
 	elapsed := now.Sub(ix.start).Seconds()
 	rate := float64(done) / max(elapsed, 0.001)
 	ix.stats.VectorBytes = ix.writer.Offset()
+	chunks := ix.stats.Chunks
+	vectorBytes := ix.stats.VectorBytes
+	ix.statsMu.Unlock()
 	prefix := "\r"
 	if f, ok := ix.out.(*os.File); ok {
 		if st, err := f.Stat(); err == nil && st.Mode()&os.ModeCharDevice == 0 {
 			prefix = "\n"
 		}
 	}
+	ix.outMu.Lock()
 	fmt.Fprintf(ix.out, "%s  [%5d/%d]  %5.1f files/s  %d chunks  %s  %s",
-		prefix, done, total, rate, ix.stats.Chunks, humanBytes(ix.stats.VectorBytes),
+		prefix, done, total, rate, chunks, humanBytes(vectorBytes),
 		extract.Truncate(src.Rel, 64))
 	if done == total {
 		fmt.Fprintln(ix.out)
 	}
+	ix.outMu.Unlock()
 }
 
 func (ix *indexer) started() time.Time { return ix.start }

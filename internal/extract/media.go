@@ -271,6 +271,7 @@ func audioWindows(ctx context.Context, path string, duration float64, cfg *confi
 		return fmt.Errorf("bad wav format")
 	}
 	totalSec := float64(len(pcm)) / float64(bytesPerSec)
+	emitted := 0
 	for start := 0.0; start < totalSec; {
 		end := math.Min(start+float64(win), totalSec)
 		from := int(start * float64(bytesPerSec))
@@ -283,6 +284,13 @@ func audioWindows(ctx context.Context, path string, duration float64, cfg *confi
 		if to <= from {
 			break
 		}
+		if cfg.Chunk.VAD && silentFraction(pcm[from:to], sampleRate, channels, bits, cfg.Chunk.VADThresholdDB) >= cfg.Chunk.VADSilenceRatio {
+			if end >= totalSec {
+				break
+			}
+			start += float64(step)
+			continue
+		}
 		part := makeWAV(pcm[from:to], sampleRate, channels, bits)
 		if err := sink(Part{
 			Modality: ModalityAudio,
@@ -292,10 +300,14 @@ func audioWindows(ctx context.Context, path string, duration float64, cfg *confi
 		}); err != nil {
 			return err
 		}
+		emitted++
 		if end >= totalSec {
 			break
 		}
 		start += float64(step)
+	}
+	if emitted == 0 {
+		return emitNameOnly(Source{Path: path}, sink)
 	}
 	return nil
 }
@@ -357,7 +369,7 @@ func extractVideo(ctx context.Context, src Source, cfg *config.Config, sink Sink
 			interval = need
 		}
 	}
-	if err := videoFrames(ctx, src.Path, duration, interval, maxFrames, sink); err != nil {
+	if err := videoFrames(ctx, src.Path, duration, interval, maxFrames, cfg, sink); err != nil {
 		return err
 	}
 	if hasAudioStream(ctx, src.Path) {
@@ -367,19 +379,54 @@ func extractVideo(ctx context.Context, src Source, cfg *config.Config, sink Sink
 	return nil
 }
 
-func videoFrames(ctx context.Context, path string, duration, interval float64, maxFrames int, sink Sink) error {
+func videoFrames(ctx context.Context, path string, duration, interval float64, maxFrames int, cfg *config.Config, sink Sink) error {
 	dir, err := os.MkdirTemp("", "alkali-video-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(dir)
 	pattern := filepath.Join(dir, "f_%06d.jpg")
+
+	// Try scene-change extraction first: it keeps distinct visual events and
+	// drops the near-duplicate frames that dominate ordinary video.
+	if cfg.Chunk.VideoScene {
+		threshold := cfg.Chunk.VideoSceneThreshold
+		if threshold <= 0 {
+			threshold = 0.30
+		}
+		args := []string{
+			"-v", "error", "-nostdin", "-y", "-i", path,
+			"-vf", fmt.Sprintf("select='gt(scene,%.3f)',scale='min(1024,iw)':-2", threshold),
+			"-fps_mode", "vfr", "-q:v", "4", "-frames:v", strconv.Itoa(maxFrames), pattern,
+		}
+		if duration > 0 {
+			args = append([]string{"-t", strconv.Itoa(int(math.Ceil(duration)) + 1)}, args...)
+		}
+		if _, err := util.RunLimited(ctx, 30*time.Minute, "ffmpeg", args...); err == nil {
+			if n, err := emitVideoDir(dir, duration, 0, sink); err == nil && n > 0 {
+				return nil
+			}
+		}
+		// No scene cuts (or the filter produced no packets): one representative
+		// frame is enough for a static clip; do not duplicate it at 1 fps.
+		one := filepath.Join(dir, "one_%06d.jpg")
+		args = []string{
+			"-v", "error", "-nostdin", "-y", "-i", path,
+			"-vf", "scale='min(1024,iw)':-2", "-q:v", "4", "-frames:v", "1", one,
+		}
+		if _, err := util.RunLimited(ctx, 2*time.Minute, "ffmpeg", args...); err == nil {
+			if n, err := emitVideoDir(dir, duration, 0, sink); err == nil && n > 0 {
+				return nil
+			}
+		}
+	}
+
+	// Fallback to bounded fixed-rate sampling.
 	fps := 1.0 / interval
 	args := []string{
 		"-v", "error", "-nostdin", "-y", "-i", path,
-		"-vf", fmt.Sprintf("fps=%.8f,scale='min(1280,iw)':-2", fps),
-		"-q:v", "4", "-frames:v", strconv.Itoa(maxFrames),
-		pattern,
+		"-vf", fmt.Sprintf("fps=%.8f,scale='min(1024,iw)':-2", fps),
+		"-q:v", "4", "-frames:v", strconv.Itoa(maxFrames), pattern,
 	}
 	if duration > 0 {
 		args = append([]string{"-t", strconv.Itoa(int(math.Ceil(duration)) + 1)}, args...)
@@ -387,36 +434,91 @@ func videoFrames(ctx context.Context, path string, duration, interval float64, m
 	if _, err := util.RunLimited(ctx, 30*time.Minute, "ffmpeg", args...); err != nil {
 		return err
 	}
+	if n, err := emitVideoDir(dir, duration, interval, sink); err != nil || n == 0 {
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("no video frames extracted")
+	}
+	return nil
+}
+
+func emitVideoDir(dir string, duration, interval float64, sink Sink) (int, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
-	emitted := 0
+	var frames []string
 	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".jpg") {
-			continue
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".jpg") {
+			frames = append(frames, e.Name())
 		}
-		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
+	}
+	if len(frames) == 0 {
+		return 0, nil
+	}
+	for i, name := range frames {
+		b, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil {
 			continue
 		}
-		start := int64(float64(emitted) * interval * 1000)
+		start := int64(float64(i) * interval * 1000)
+		end := start + int64(interval*1000)
+		if interval <= 0 && duration > 0 {
+			start = int64(float64(i) / float64(len(frames)) * duration * 1000)
+			end = int64(float64(i+1) / float64(len(frames)) * duration * 1000)
+		}
 		if err := sink(Part{
 			Modality:  ModalityFrame,
 			Image:     b,
 			ImageMIME: "image/jpeg",
 			StartMS:   start,
-			EndMS:     start + int64(interval*1000),
+			EndMS:     end,
 		}); err != nil {
-			return err
+			return i, err
 		}
-		emitted++
 	}
-	if emitted == 0 {
-		return fmt.Errorf("no video frames extracted")
+	return len(frames), nil
+}
+
+// silentFraction estimates the share of near-silent 20ms frames. This is a
+// cheap VAD replacement; it removes dead air before the audio encoder, without
+// an ONNX model dependency.
+func silentFraction(pcm []byte, sampleRate, channels, bits int, thresholdDB float64) float64 {
+	if len(pcm) < 2 || sampleRate <= 0 || channels <= 0 || bits != 16 {
+		return 0
 	}
-	return nil
+	threshold := math.Pow(10, thresholdDB/20) * 32768
+	frameBytes := (sampleRate / 50) * channels * 2
+	if frameBytes < 2 {
+		return 0
+	}
+	silent, total := 0, 0
+	for off := 0; off+2 <= len(pcm); off += frameBytes {
+		end := off + frameBytes
+		if end > len(pcm) {
+			end = len(pcm)
+		}
+		var sum float64
+		n := 0
+		for i := off; i+1 < end; i += 2 {
+			v := float64(int16(binary.LittleEndian.Uint16(pcm[i:])))
+			sum += v * v
+			n++
+		}
+		if n == 0 {
+			continue
+		}
+		total++
+		if math.Sqrt(sum/float64(n)) < threshold {
+			silent++
+		}
+	}
+	if total == 0 {
+		return 0
+	}
+	return float64(silent) / float64(total)
 }
 
 func parseWAV(b []byte) (pcm []byte, sampleRate, channels, bits int, err error) {

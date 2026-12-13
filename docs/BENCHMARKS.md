@@ -95,3 +95,26 @@ test, not a quality benchmark.
   path alone.
 - **OCR dominates screenshot indexing.** That is expected; it is a one-time cost
   per file and incremental thereafter.
+
+## Firecrawl external engines (local tests)
+
+| Input | Engine | Time |
+|---|---|---:|
+| ECE 759 report, 12 pages | pdf-inspector | 114 ms |
+| 86-page financial report | pdf-inspector | 3.87 s |
+| 60-page tax form | pdf-inspector | 686 ms; 5 OCR pages |
+| DOCX | anydoc | 13 ms |
+| XLSX | anydoc | 15 ms |
+| CSV | anydoc | 6 ms |
+
+The default path uses these when installed and falls back to Poppler/native.
+Scanned PDFs still use raster + Tesseract + vision.
+
+## Ingestion parallelism
+
+- File extraction workers: `index.workers` (default 8).
+- Embedding slots: `model.parallel` (default 2; 0 = auto from free VRAM,
+  reserve 2 GiB, cap 4).
+- SQLite WAL still has one writer; a dedicated commit path serializes DB and
+  vector writes. Workers only extract/embed and hand prepared chunks to it.
+- Video uses scene-change frames; audio skips near-silent windows via RMS VAD.

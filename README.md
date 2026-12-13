@@ -133,6 +133,25 @@ The summary is extractive, not generative: no LLM call per file, no extra VRAM,
 deterministic output. A generative summary is a future option for corpora where
 the eval set shows it is worth the cost.
 
+### Ingestion parallelism and media reduction
+
+- **File extraction runs in a worker pool** (`index.workers`, default 8).
+- **Embedding text batches run concurrently** up to `model.parallel`; llama-server
+  uses the same number of slots. `parallel = 0` auto-selects a conservative
+  count from free VRAM and keeps `vram_reserve_mb` free.
+- **SQLite has one writer.** WAL permits many readers but still one writer, so a
+  dedicated commit path serializes database/vector writes; extraction and
+  embedding stay parallel and the data is safe.
+- **Video** uses scene-change frames (`video_scene_detection`) and falls back to
+  bounded fixed-rate sampling when a clip has no scene changes. Frames are
+  downscaled before inference.
+- **Audio** skips near-silent 30 s windows with a fast RMS VAD (`vad`), so dead
+  air is not embedded. Long audio/video is capped and sampled.
+- **Images** are visual-only by default; EXIF date/camera/GPS is parsed quickly
+  and stored for time filtering. Set `ocr_images = true` for OCR.
+- MRL truncation is available via `model.dim` (256/512/768); int8/binary vector
+  storage is not implemented yet.
+
 ### Why this index shape
 
 - **No ANN by default.** A 768-d float32 vector is 3 KiB. 100k chunks is about

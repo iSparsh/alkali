@@ -129,6 +129,8 @@ type ModelConfig struct { // Binary is the llama-server executable.
 	// LowPriority starts llama-server under nice/ionice so indexing does not
 	// starve foreground work. It does not make VRAM preemptible.
 	LowPriority bool `toml:"low_priority"`
+	// VRAMReserveMB is kept free when parallel=0 auto-selects slots.
+	VRAMReserveMB int `toml:"vram_reserve_mb"`
 	// ImageMaxTokens is passed as --image-max-tokens (70..1120). Higher values
 	// preserve more visual detail for diagrams/pages at extra cost.
 	ImageMaxTokens int `toml:"image_max_tokens"`
@@ -154,19 +156,24 @@ type ExtractConfig struct {
 }
 
 type ChunkConfig struct {
-	TextChars            int `toml:"text_chars"`
-	TextOverlap          int `toml:"text_overlap"`
-	CodeLines            int `toml:"code_lines"`
-	CodeOverlap          int `toml:"code_overlap"`
-	AudioWindow          int `toml:"audio_window_sec"`
-	AudioOverlap         int `toml:"audio_overlap_sec"`
-	VideoMaxFrames       int `toml:"video_max_frames"`
-	VideoMinIntervalMS   int `toml:"video_min_interval_ms"`
-	PDFDPI               int `toml:"pdf_dpi"`
-	PDFPageImageMinChars int `toml:"pdf_page_image_min_chars"`
-	MaxPDFPages          int `toml:"max_pdf_pages"`
-	MaxVideoDurationSec  int `toml:"max_video_duration_sec"`
-	MaxAudioDurationSec  int `toml:"max_audio_duration_sec"`
+	TextChars            int     `toml:"text_chars"`
+	TextOverlap          int     `toml:"text_overlap"`
+	CodeLines            int     `toml:"code_lines"`
+	CodeOverlap          int     `toml:"code_overlap"`
+	AudioWindow          int     `toml:"audio_window_sec"`
+	AudioOverlap         int     `toml:"audio_overlap_sec"`
+	VideoMaxFrames       int     `toml:"video_max_frames"`
+	VideoMinIntervalMS   int     `toml:"video_min_interval_ms"`
+	VideoScene           bool    `toml:"video_scene_detection"`
+	VideoSceneThreshold  float64 `toml:"video_scene_threshold"`
+	VAD                  bool    `toml:"vad"`
+	VADThresholdDB       float64 `toml:"vad_threshold_db"`
+	VADSilenceRatio      float64 `toml:"vad_silence_ratio"`
+	PDFDPI               int     `toml:"pdf_dpi"`
+	PDFPageImageMinChars int     `toml:"pdf_page_image_min_chars"`
+	MaxPDFPages          int     `toml:"max_pdf_pages"`
+	MaxVideoDurationSec  int     `toml:"max_video_duration_sec"`
+	MaxAudioDurationSec  int     `toml:"max_audio_duration_sec"`
 }
 
 type SearchConfig struct {
@@ -307,6 +314,7 @@ func Default() *Config {
 			UBatch:         2048,
 			Parallel:       2,
 			LowPriority:    true,
+			VRAMReserveMB:  2048,
 			ImageMaxTokens: 280,
 			Dim:            EmbeddingDim,
 			AutoStart:      true,
@@ -321,6 +329,11 @@ func Default() *Config {
 			AudioOverlap:         5,
 			VideoMaxFrames:       240,
 			VideoMinIntervalMS:   1000,
+			VideoScene:           true,
+			VideoSceneThreshold:  0.30,
+			VAD:                  true,
+			VADThresholdDB:       -35,
+			VADSilenceRatio:      0.85,
 			PDFDPI:               150,
 			PDFPageImageMinChars: 40,
 			MaxPDFPages:          500,

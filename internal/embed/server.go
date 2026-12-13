@@ -150,7 +150,7 @@ func (s *Server) start(ctx context.Context) error {
 		"-ngl", strconv.Itoa(s.cfg.Model.GPULayers),
 		"--host", s.cfg.Model.Host,
 		"--port", strconv.Itoa(s.cfg.Model.Port),
-		"--parallel", strconv.Itoa(s.cfg.Model.Parallel),
+		"--parallel", strconv.Itoa(ResolveParallel(s.cfg)),
 	}
 	// The unified `llama` CLI exposes the server as `llama serve`; the
 	// standalone `llama-server` binary takes the same flags directly.
