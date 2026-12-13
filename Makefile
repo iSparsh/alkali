@@ -7,6 +7,12 @@ build:
 	go build -o $(BIN) $(PKG)
 
 install: build
+	@mkdir -p $(HOME)/.local/bin
+	@if [ -e "$(HOME)/.local/bin/alkali" ] && ! "$(HOME)/.local/bin/alkali" --help 2>&1 | grep -q "Alkali indexes the files"; then \
+		backup="$(HOME)/.local/bin/alkali.pre-alkali-$$(date +%s)"; \
+		mv "$(HOME)/.local/bin/alkali" "$$backup"; \
+		echo "Backed up existing binary to $$backup"; \
+	fi
 	install -Dm755 $(BIN) $(HOME)/.local/bin/alkali
 
 test:

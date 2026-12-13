@@ -101,8 +101,6 @@ type IndexConfig struct {
 	OCRScreenshots bool `toml:"ocr_screenshots"`
 	// WatchInterval is how often `alkali watch` rescans, e.g. "5m".
 	WatchInterval string `toml:"watch_interval"`
-	// FaceDetect is reserved for future use.
-	FaceDetect bool `toml:"face_detect"`
 }
 
 type CandidateConfig struct {

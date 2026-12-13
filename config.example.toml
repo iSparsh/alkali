@@ -37,7 +37,6 @@
   ocr_languages = "eng"
   ocr_min_confidence = 55         # drop handwritten/blurred OCR text
   watch_interval = "5m"           # `alkali watch`
-  face_detect = false             # reserved
 
 [candidate]
   # auto = dsearch metastore union a bounded filesystem walk

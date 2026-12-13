@@ -1,5 +1,10 @@
 # Alkali
 
+<p align="center"><img src="assets/alkali-icon.svg" width="112" alt="Alkali icon"></p>
+
+[![CI](https://github.com/iSparsh/alkali/actions/workflows/ci.yml/badge.svg)](https://github.com/iSparsh/alkali/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 Local, multimodal semantic search for the files already on your machine.
 Ask for *"last year's tax return"* or *"the diffusion final report"* and get
 the file, the page, or the moment in an audio/video file.
@@ -238,37 +243,73 @@ dsearch index.
 
 ## Quick start
 
+### One-command install
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/iSparsh/alkali/main/install.sh | sh
+```
+
+The installer detects the distro and package manager, installs the required
+runtime tools, offers dsearch and Quickshell, sets up llama.cpp if needed,
+downloads the embedding model, and can build the first index. It asks before
+anything large or system-wide.
+
+Useful options:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/iSparsh/alkali/main/install.sh | sh -s -- --no-gui
+curl -fsSL https://raw.githubusercontent.com/iSparsh/alkali/main/install.sh | sh -s -- --no-index
+curl -fsSL https://raw.githubusercontent.com/iSparsh/alkali/main/install.sh | sh -s -- --prefix ~/.local
+curl -fsSL https://raw.githubusercontent.com/iSparsh/alkali/main/install.sh | sh -s -- --yes
+```
+
+Uninstall with the generated manifest:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/iSparsh/alkali/main/uninstall.sh | sh
+```
+
 ### Dependencies
 
-- Linux, Go 1.26+
-- `llama.cpp` built with EmbeddingGemma 2 support
-- poppler (`pdftotext`, `pdftoppm`, `pdfinfo`)
-- ffmpeg / ffprobe
-- Tesseract + `eng.traineddata` (optional, for text inside screenshots)
-- dsearch (optional, recommended)
+Required for indexing:
 
-On Debian/Ubuntu:
+| Dependency | Why |
+|---|---|
+| `llama.cpp` (`llama` or `llama-server`) | runs EmbeddingGemma 2 |
+| EmbeddingGemma 2 Q8_0 GGUF + mmproj | text, image, audio and video embeddings |
+| `poppler-utils` / `poppler` | PDF text and page rasterization |
+| `ffmpeg`, `ffprobe` | image conversion, audio and video |
+| `git` | source install and gitignore handling |
+| `curl` or `wget` | model and release downloads |
+| `tesseract` + `eng.traineddata` | OCR for screenshots and scanned PDFs |
+| Go 1.26+ | building from source |
+
+Optional:
+
+| Dependency | Why |
+|---|---|
+| `dsearch` | exact-word search and candidate metastore |
+| `quickshell` | the desktop overlay (`alkali gui`) |
+| `anydoc` / `pdf2md` / `detect-pdf` | cleaner Office/PDF extraction; native fallbacks exist |
+| `gum` | used only by `install.sh` for prompts |
+
+`install.sh` installs the required packages with the system package manager and
+only downloads a temporary `gum` if one is missing.
+
+### Manual build
 
 ```sh
-sudo apt install build-essential cmake git golang poppler-utils ffmpeg tesseract-ocr
-```
-
-### Build and install
-
-```sh
-git clone <this repo> alkali && cd alkali
+git clone https://github.com/iSparsh/alkali.git && cd alkali
 scripts/setup-llama.sh          # uses a global llama; --build only if absent
-scripts/install-engines.sh      # optional anydoc + pdf-inspector (MIT)
 go build -o bin/alkali ./cmd/alkali
+bin/alkali doctor
 bin/alkali                      # first-run setup: folders, model, first index
-bin/alkali doctor               # checks engine, tools and model files
-bin/alkali search "last year tax return"
 ```
 
-If your global `llama` is not on `PATH`, set `model.binary` explicitly:
+Optional extraction engines:
 
 ```sh
-bin/alkali init --llama /path/to/llama
+scripts/install-engines.sh      # anydoc + pdf-inspector; not required
 ```
 
 ### Commands

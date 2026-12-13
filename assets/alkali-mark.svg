@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
+  <defs>
+    <radialGradient id="core" cx="512" cy="690" r="250" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffc46b" stop-opacity=".34"/>
+      <stop offset=".42" stop-color="#ffb347" stop-opacity=".13"/>
+      <stop offset="1" stop-color="#ffb347" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="halo" cx="512" cy="470" r="430" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#c9d5e8" stop-opacity=".18"/>
+      <stop offset=".55" stop-color="#94a6c0" stop-opacity=".06"/>
+      <stop offset="1" stop-color="#94a6c0" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="topL" x1="392" y1="160" x2="360" y2="560" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fbfcff"/>
+      <stop offset=".45" stop-color="#cdd4df"/>
+      <stop offset="1" stop-color="#8f99a9"/>
+    </linearGradient>
+    <linearGradient id="topR" x1="610" y1="180" x2="690" y2="560" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#e4e9f1"/>
+      <stop offset=".5" stop-color="#9aa4b4"/>
+      <stop offset="1" stop-color="#525a68"/>
+    </linearGradient>
+    <linearGradient id="legLO" x1="300" y1="580" x2="330" y2="890" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#79818f"/>
+      <stop offset=".55" stop-color="#3d434d"/>
+      <stop offset="1" stop-color="#20242b"/>
+    </linearGradient>
+    <linearGradient id="legLI" x1="430" y1="600" x2="400" y2="890" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#a5adba"/>
+      <stop offset=".55" stop-color="#5a626e"/>
+      <stop offset="1" stop-color="#2c3038"/>
+    </linearGradient>
+    <linearGradient id="legRO" x1="700" y1="600" x2="700" y2="890" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#4b515b"/>
+      <stop offset="1" stop-color="#14171c"/>
+    </linearGradient>
+    <linearGradient id="legRI" x1="600" y1="600" x2="560" y2="890" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#7b8492"/>
+      <stop offset=".55" stop-color="#474e59"/>
+      <stop offset="1" stop-color="#22262d"/>
+    </linearGradient>
+    <linearGradient id="bar" x1="512" y1="544" x2="512" y2="600" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset=".38" stop-color="#dfe5ee"/>
+      <stop offset=".72" stop-color="#ffd089"/>
+      <stop offset="1" stop-color="#bfc7d3"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="512" y1="138" x2="512" y2="884" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffffff" stop-opacity=".9"/>
+      <stop offset=".5" stop-color="#ffffff" stop-opacity=".35"/>
+      <stop offset="1" stop-color="#000000" stop-opacity=".55"/>
+    </linearGradient>
+  </defs>
+
+  <ellipse cx="512" cy="500" rx="430" ry="470" fill="url(#halo)"/>
+  <ellipse cx="512" cy="700" rx="240" ry="270" fill="url(#core)"/>
+
+  <!-- The crystal reads as an A: two faceted legs, a fracture crossbar, and a dark V. -->
+  <path d="M512 138 L746 438 L732 884 L604 884 L512 616 L420 884 L292 884 L278 438 Z" fill="#20242b"/>
+
+  <path d="M512 138 L278 438 L281 548 L512 548 Z" fill="url(#topL)"/>
+  <path d="M512 138 L746 438 L743 548 L512 548 Z" fill="url(#topR)"/>
+
+  <path d="M281 596 L283 884 L372 884 L392 596 Z" fill="url(#legLO)"/>
+  <path d="M392 596 L372 884 L420 884 L512 616 L512 596 Z" fill="url(#legLI)"/>
+
+  <path d="M731 596 L729 884 L640 884 L632 596 Z" fill="url(#legRO)"/>
+  <path d="M632 596 L640 884 L604 884 L512 616 L512 596 Z" fill="url(#legRI)"/>
+
+  <!-- Fracture crossbar: the one warm facet, like an alkali flame held inside the crystal. -->
+  <path d="M281 548 L743 548 L741 596 L283 596 Z" fill="url(#bar)"/>
+  <path d="M284 548 L742 548 L741 556 L284 556 Z" fill="#ffffff" opacity=".85"/>
+
+  <!-- Crisp edges and inner catch-lights. -->
+  <path d="M512 138 L278 438 L281 548 M512 138 L746 438 L743 548" stroke="url(#edge)" stroke-width="3"/>
+  <path d="M278 438 L292 884 M746 438 L732 884" stroke="#ffffff" stroke-opacity=".18" stroke-width="2"/>
+  <path d="M281 596 L283 884 L372 884 M731 596 L729 884 L640 884" stroke="#000000" stroke-opacity=".35" stroke-width="2"/>
+  <path d="M420 884 L512 616 L604 884" stroke="#ffffff" stroke-opacity=".28" stroke-width="2.5"/>
+  <path d="M512 138 L512 548" stroke="#ffffff" stroke-opacity=".22" stroke-width="1.5"/>
+  <path d="M392 596 L372 884 M632 596 L640 884" stroke="#ffffff" stroke-opacity=".12" stroke-width="1.5"/>
+  <path d="M281 596 L743 596" stroke="#000000" stroke-opacity=".45" stroke-width="2"/>
+
+  <!-- A thin shard of light along the left arris. -->
+  <path d="M512 138 L278 438 L281 470" stroke="#ffffff" stroke-opacity=".55" stroke-width="2" stroke-linecap="square"/>
+</svg>
