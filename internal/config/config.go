@@ -90,9 +90,11 @@ type IndexConfig struct {
 	OCRLanguages string `toml:"ocr_languages"`
 	// OCRMinConfidence drops low-confidence OCR text (handwriting, blur).
 	OCRMinConfidence int `toml:"ocr_min_confidence"`
-	// OCRImages runs Tesseract on image files, not just rasterized PDF pages.
-	// Disable it for a much faster first pass over a photo library.
+	// OCRImages runs Tesseract on every image file. Off by default for speed.
 	OCRImages bool `toml:"ocr_images"`
+	// OCRScreenshots runs Tesseract only for screenshot-like paths; this keeps
+	// screenshot text searchable without OCRing a photo library.
+	OCRScreenshots bool `toml:"ocr_screenshots"`
 	// WatchInterval is how often `alkali index --watch` rescans, e.g. "5m".
 	WatchInterval string `toml:"watch_interval"`
 	// FaceDetect is reserved for future use.
@@ -289,6 +291,7 @@ func Default() *Config {
 			OCRLanguages:     "eng",
 			OCRMinConfidence: 55,
 			OCRImages:        false,
+			OCRScreenshots:   true,
 			WatchInterval:    "5m",
 		},
 		Candidate: CandidateConfig{

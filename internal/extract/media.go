@@ -38,7 +38,8 @@ func extractImage(ctx context.Context, src Source, plan Plan, cfg *config.Config
 	if err := sink(Part{Modality: ModalityImage, Image: b, ImageMIME: mime}); err != nil {
 		return err
 	}
-	if !cfg.Index.OCR || !cfg.Index.OCRImages || !util.HasBinary("tesseract") {
+	wantOCR := cfg.Index.OCR && (cfg.Index.OCRImages || (cfg.Index.OCRScreenshots && isScreenshot(src.Path)))
+	if !wantOCR || !util.HasBinary("tesseract") {
 		return nil
 	}
 	ocrPath := src.Path
@@ -183,6 +184,13 @@ func exifMetadata(path string) (string, int64) {
 		return "", taken
 	}
 	return "Photo metadata: " + strings.Join(parts, "; "), taken
+}
+
+func isScreenshot(path string) bool {
+	low := strings.ToLower(path)
+	base := filepath.Base(low)
+	return strings.Contains(base, "screenshot") || strings.Contains(base, "screen shot") ||
+		strings.Contains(low, "/screenshots/") || strings.Contains(low, "/screenshot/")
 }
 
 // prepareImage returns JPEG/PNG bytes the model can decode, plus a temporary

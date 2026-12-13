@@ -31,6 +31,7 @@
   workers = 8                     # reserved for parallel extraction
   ocr = true                      # Tesseract text from images
   ocr_images = false              # true = Tesseract every image; slower
+  ocr_screenshots = true          # keep screenshot text searchable
   ocr_languages = "eng"
   ocr_min_confidence = 55         # drop handwritten/blurred OCR text
   watch_interval = "5m"           # `alkali index --watch`

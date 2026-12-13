@@ -52,7 +52,7 @@ func PlanFor(src Source, cfg *config.Config) Plan {
 		return Plan{Mode: PlanPDF, MaxChunks: 768, Reason: "PDF; text pages plus rasterized image-only pages", Card: src.Size > 128<<10}
 	case store.KindImage:
 		reason := "image embedding plus EXIF metadata"
-		if cfg.Index.OCRImages && cfg.Index.OCR {
+		if cfg.Index.OCR && (cfg.Index.OCRImages || (cfg.Index.OCRScreenshots && isScreenshot(src.Path))) {
 			reason = "image embedding plus OCR text and EXIF metadata"
 		}
 		return Plan{Mode: PlanImage, MaxChunks: 16, Reason: reason}
