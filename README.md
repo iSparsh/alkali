@@ -77,11 +77,12 @@ Other models considered:
 | CLIP/SigLIP + text embedder | Two spaces mean cross-modal search needs a captioning/translation step. |
 | Generative VLMs (LFM3-VL, Qwen-VL) | They describe images; they do not produce one embedding per input. Wrong tool for retrieval. |
 
-The embedding server is llama.cpp. Strata is a good serving engine, but the
-upstream llama.cpp `llama-server` is the path with verified
-EmbeddingGemma 2 multimodal `/v1/embeddings` support. Any OpenAI-compatible
-server that accepts the same content parts can be used by setting
-`model.host`, `model.port`, and `model.auto_start = false`.
+The embedding server is llama.cpp. Alkali accepts the unified global `llama`
+CLI (`llama serve`) or a standalone `llama-server`. The upstream
+`llama-server`/`llama` path has verified EmbeddingGemma 2 multimodal
+`/v1/embeddings` support. Any OpenAI-compatible server that accepts the same
+content parts can be used by setting `model.host`, `model.port`, and
+`model.auto_start = false`.
 
 ### Content policy: code, large files, summaries
 
@@ -91,6 +92,11 @@ Alkali is deliberately conservative about what it puts in the semantic index:
   ripgrep/LSP; `alkali index --code` (or `index.index_code = true`) opts in.
   When enabled, generated/minified files and code larger than
   `index.max_code_bytes` (512 KiB) are skipped.
+- **Sensitive and locked files are skipped.** `.env`, private keys, `.pem`/`.p12`,
+  `.ssh`/`.aws`/`.gnupg`, password stores, `.sig`/`.asc`/`.gpg`, office
+  `~$`/`.~lock.` markers and files whose first 16 KiB contains private-key or
+  secret-assignment patterns never enter the semantic index. Encrypted PDFs are
+  detected and recorded as skipped. Flags: `skip_sensitive`, `skip_locked`.
 - **Media is always ingested** as image vectors, OCR text, 30 s audio windows,
   or sampled video frames. Icons/thumbnails under 4 KiB are skipped.
 - **A file is never embedded whole.** Text is split into ~1,200-character
@@ -215,7 +221,7 @@ sudo apt install build-essential cmake git golang poppler-utils ffmpeg tesseract
 
 ```sh
 git clone <this repo> alkali && cd alkali
-scripts/setup-llama.sh          # builds llama-server into ~/.local/share/alkali/src
+scripts/setup-llama.sh          # uses a global llama; --build only if absent
 go build -o bin/alkali ./cmd/alkali
 bin/alkali init                 # writes ~/.config/alkali/config.toml
 bin/alkali model install        # 825 MiB model + OCR data
@@ -224,15 +230,11 @@ bin/alkali index                # incremental; resumable
 bin/alkali search "last year tax return"
 ```
 
-To use the locally built engine explicitly:
+If your global `llama` is not on `PATH`, set `model.binary` explicitly:
 
 ```sh
-bin/alkali init --llama ~/.local/share/alkali/src/llama.cpp/build/bin/llama-server
+bin/alkali init --llama /path/to/llama
 ```
-
-If you already have `llama-server` on `PATH` with EmbeddingGemma 2 support, no
-build is needed. The old `~/.unsloth` build may not include the model
-architecture; `bin/alkali server start` will print the engine log if it fails.
 
 ### Commands
 
@@ -340,14 +342,21 @@ The generated config is at `~/.config/alkali/config.toml`; see
 | `index.roots` | `["~"]` | Directories to index. |
 | `index.max_depth` | `6` | Bounds filesystem walks. |
 | `index.skip_hidden` | `true` | Skips dotfiles and dot-directories. |
+| `index.skip_other` | `true` | Skips binaries, object files, archives, caches and unknown formats. |
+| `index.respect_gitignore` | `true` | In a git repo, uses `git ls-files --exclude-standard`; ignored files are not candidates. |
 | `index.max_text_bytes` | 8 MiB | Larger text is summarized and sampled, not fully embedded. |
 | `index.max_chunks_per_file` | 512 | Global safety ceiling; plans have smaller budgets. |
 | `index.index_code` | `false` | Source code is opt-in. `alkali index --code` enables it for one run. |
 | `index.max_code_bytes` | 512 KiB | Large code files are skipped even when code indexing is on. |
 | `index.min_image_bytes` | 4 KiB | Icons and thumbnails are skipped. |
+| `index.skip_sensitive` | `true` | `.env`, keys, credentials, signature blobs, `.ssh`/`.aws`, secret-looking content. |
+| `index.skip_locked` | `true` | Office lock files (`~$…`), swap files, sibling lock markers. |
+| `index.pdf_ocr` | `true` | OCR rasterized PDF pages (scans, image-only pages). |
 | `index.ocr` | `true` | Tesseract text from images. |
+| `index.ocr_min_confidence` | 55 | Drop low-confidence OCR (handwriting, blur). |
 | `candidate.source` | `auto` | `auto` = dsearch ∪ walk; also `dsearch` or `walk`. |
 | `model.dim` | `768` | MRL: 128/256/512/768. Rebuild with `--full` to change. |
+| `model.image_max_tokens` | 280 | Vision budget 70–1120; raise for diagrams/pages. |
 | `model.port` | `18080` | Avoids the common 8080. |
 | `search.chunk_top_k` | 200 | Chunk candidates before file aggregation. |
 | `search.rrf_k` | 60 | Reciprocal-rank-fusion constant. |
@@ -373,7 +382,20 @@ That is a deliberate threshold, not a premature dependency.
 
 Everything runs locally. The only network calls are the one-time model/OCR
 download and the optional dsearch process (local socket). No telemetry, no
-accounts, no uploads. The index and logs live under `~/.local/share/alkali`.
+accounts, no uploads.
+
+## XDG layout
+
+- Config: `$XDG_CONFIG_HOME/alkali/config.toml` (default `~/.config/alkali`).
+- Data: `$XDG_DATA_HOME/alkali` (default `~/.local/share/alkali`) — SQLite,
+  vectors, models, Tesseract data.
+- State: `$XDG_STATE_HOME/alkali` (default `~/.local/state/alkali`) — logs.
+- Runtime: `$XDG_RUNTIME_DIR/alkali` — server pid/lock; falls back to
+  `$XDG_DATA_HOME/alkali/run` when the runtime directory is unavailable.
+- Temporary OCR/PDF render files use `$TMPDIR` and are removed immediately.
+
+`ALKALI_CONFIG`, `ALKALI_DATA_DIR` and `ALKALI_STATE_DIR` override the
+respective paths.
 
 ## Limitations
 

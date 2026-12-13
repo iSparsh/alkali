@@ -40,6 +40,8 @@ type IndexConfig struct {
 	Roots []string `toml:"roots"`
 	// DataDir holds the database, vectors, models and logs.
 	DataDir string `toml:"data_dir"`
+	// StateDir holds logs and other persistent state (XDG_STATE_HOME).
+	StateDir string `toml:"state_dir"`
 	// ExcludeDirs are directory basenames skipped anywhere in the tree.
 	ExcludeDirs []string `toml:"exclude_dirs"`
 	// ExcludeGlobs are matched against the full path and basename.
@@ -54,6 +56,12 @@ type IndexConfig struct {
 	MaxDepth int `toml:"max_depth"`
 	// MaxMediaBytes caps audio/video files.
 	MaxMediaBytes int64 `toml:"max_media_bytes"`
+	// SkipOther skips files without a known text/document/media kind (binaries,
+	// object files, model weights, databases, archives).
+	SkipOther bool `toml:"skip_other"`
+	// RespectGitignore uses `git ls-files --exclude-standard` when a directory
+	// is a git repository, so ignored files never enter the candidate set.
+	RespectGitignore bool `toml:"respect_gitignore"`
 	// FollowSymlinks is off by default to avoid loops.
 	FollowSymlinks bool `toml:"follow_symlinks"`
 	// SkipHidden skips dotfiles and dot-directories.
@@ -68,10 +76,19 @@ type IndexConfig struct {
 	MaxCodeBytes int64 `toml:"max_code_bytes"`
 	// MinImageBytes skips icons/thumbnails that carry little semantic value.
 	MinImageBytes int64 `toml:"min_image_bytes"`
+	// SkipSensitive skips .env, keys, credentials, signature blobs and files
+	// whose first 16 KiB contains private-key/secret patterns.
+	SkipSensitive bool `toml:"skip_sensitive"`
+	// SkipLocked skips office lock files and files with a sibling lock marker.
+	SkipLocked bool `toml:"skip_locked"`
+	// PDFOCR runs Tesseract on rasterized PDF pages (scans, image-only pages).
+	PDFOCR bool `toml:"pdf_ocr"`
 	// OCR enables Tesseract text extraction from images.
 	OCR bool `toml:"ocr"`
 	// OCRLanguages is passed to tesseract, e.g. "eng".
 	OCRLanguages string `toml:"ocr_languages"`
+	// OCRMinConfidence drops low-confidence OCR text (handwriting, blur).
+	OCRMinConfidence int `toml:"ocr_min_confidence"`
 	// WatchInterval is how often `alkali index --watch` rescans, e.g. "5m".
 	WatchInterval string `toml:"watch_interval"`
 	// FaceDetect is reserved for future use.
@@ -106,6 +123,9 @@ type ModelConfig struct {
 	UBatch int `toml:"ubatch"`
 	// Parallel request slots. Keep 1 for embeddings; the client also queues.
 	Parallel int `toml:"parallel"`
+	// ImageMaxTokens is passed as --image-max-tokens (70..1120). Higher values
+	// preserve more visual detail for diagrams/pages at extra cost.
+	ImageMaxTokens int `toml:"image_max_tokens"`
 	// Dim is the stored vector width. Must be 128/256/512/768 for MRL.
 	Dim int `toml:"dim"`
 	// AutoStart starts llama-server on demand for index/search.
@@ -203,6 +223,17 @@ func DefaultDataDir() string {
 	return filepath.Join(homeDir(), ".local", "share", AppName)
 }
 
+// DefaultStateDir is the XDG state directory (logs, persistent runtime state).
+func DefaultStateDir() string {
+	if x := os.Getenv("ALKALI_STATE_DIR"); x != "" {
+		return ExpandPath(x)
+	}
+	if x := os.Getenv("XDG_STATE_HOME"); x != "" {
+		return filepath.Join(x, AppName)
+	}
+	return filepath.Join(homeDir(), ".local", "state", AppName)
+}
+
 // Default returns a fully populated configuration.
 func Default() *Config {
 	data := DefaultDataDir()
@@ -211,8 +242,9 @@ func Default() *Config {
 		Index: IndexConfig{
 			Roots:            []string{homeDir()},
 			DataDir:          data,
+			StateDir:         DefaultStateDir(),
 			ExcludeDirs:      defaultExcludes(),
-			ExcludeGlobs:     []string{"*.tmp", "*.part", "*.crdownload"},
+			ExcludeGlobs:     defaultExcludeGlobs(),
 			MaxFileBytes:     256 << 20,
 			MaxTextBytes:     8 << 20,
 			MaxChunksPerFile: 512,
@@ -220,12 +252,18 @@ func Default() *Config {
 			MaxMediaBytes:    8 << 30,
 			FollowSymlinks:   false,
 			SkipHidden:       true,
+			SkipOther:        true,
+			RespectGitignore: true,
 			Workers:          min(8, max(2, runtime.NumCPU())),
 			IndexCode:        false,
 			MaxCodeBytes:     512 << 10,
 			MinImageBytes:    4 << 10,
+			SkipSensitive:    true,
+			SkipLocked:       true,
+			PDFOCR:           true,
 			OCR:              true,
 			OCRLanguages:     "eng",
+			OCRMinConfidence: 55,
 			WatchInterval:    "5m",
 		},
 		Candidate: CandidateConfig{
@@ -243,6 +281,7 @@ func Default() *Config {
 			Batch:          2048,
 			UBatch:         2048,
 			Parallel:       1,
+			ImageMaxTokens: 280,
 			Dim:            EmbeddingDim,
 			AutoStart:      true,
 			StartupTimeout: 90,
@@ -283,6 +322,10 @@ func (c *Config) normalize() {
 	if c.Index.DataDir == "" {
 		c.Index.DataDir = DefaultDataDir()
 	}
+	c.Index.StateDir = ExpandPath(c.Index.StateDir)
+	if c.Index.StateDir == "" {
+		c.Index.StateDir = DefaultStateDir()
+	}
 	for i, r := range c.Index.Roots {
 		c.Index.Roots[i] = ExpandPath(r)
 	}
@@ -305,6 +348,9 @@ func (c *Config) normalize() {
 	if c.Index.MinImageBytes <= 0 {
 		c.Index.MinImageBytes = 4 << 10
 	}
+	if c.Index.OCRMinConfidence <= 0 {
+		c.Index.OCRMinConfidence = 55
+	}
 	if c.Model.Host == "" {
 		c.Model.Host = "127.0.0.1"
 	}
@@ -322,6 +368,9 @@ func (c *Config) normalize() {
 	}
 	if c.Model.UBatch <= 0 {
 		c.Model.UBatch = 2048
+	}
+	if c.Model.ImageMaxTokens <= 0 {
+		c.Model.ImageMaxTokens = 280
 	}
 	if c.Chunk.TextChars <= 0 {
 		c.Chunk.TextChars = 1200
@@ -369,8 +418,9 @@ func (c *Config) EnsureDirs() error {
 	for _, d := range []string{
 		c.Index.DataDir,
 		filepath.Join(c.Index.DataDir, "models"),
-		filepath.Join(c.Index.DataDir, "run"),
-		filepath.Join(c.Index.DataDir, "logs"),
+		c.StateDir(),
+		c.LogDir(),
+		c.RunDir(),
 	} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			return err
@@ -385,11 +435,25 @@ func (c *Config) DBPath() string { return filepath.Join(c.Index.DataDir, "alkali
 // VectorPath is the append-only vector file.
 func (c *Config) VectorPath() string { return filepath.Join(c.Index.DataDir, "vectors.bin") }
 
-// RunDir holds the embedding server's pid and log.
-func (c *Config) RunDir() string { return filepath.Join(c.Index.DataDir, "run") }
+// StateDir holds persistent state (logs).
+func (c *Config) StateDir() string {
+	if c.Index.StateDir != "" {
+		return c.Index.StateDir
+	}
+	return DefaultStateDir()
+}
+
+// RunDir holds the embedding server's pid and lock. Per XDG, runtime files go
+// under XDG_RUNTIME_DIR when available, with a data-dir fallback.
+func (c *Config) RunDir() string {
+	if x := os.Getenv("XDG_RUNTIME_DIR"); x != "" {
+		return filepath.Join(x, AppName)
+	}
+	return filepath.Join(c.Index.DataDir, "run")
+}
 
 // LogDir holds logs.
-func (c *Config) LogDir() string { return filepath.Join(c.Index.DataDir, "logs") }
+func (c *Config) LogDir() string { return filepath.Join(c.StateDir(), "logs") }
 
 // OCRDataDir holds optional Tesseract language data.
 func (c *Config) OCRDataDir() string { return filepath.Join(c.Index.DataDir, "tessdata") }
@@ -457,7 +521,11 @@ func findLlamaServer() string {
 	if p, err := execLookPath("llama-server"); err == nil {
 		return p
 	}
+	if p, err := execLookPath("llama"); err == nil {
+		return p
+	}
 	candidates := []string{
+		filepath.Join(homeDir(), ".local", "bin", "llama"),
 		filepath.Join(homeDir(), ".local", "share", AppName, "src", "llama.cpp", "build", "bin", "llama-server"),
 		filepath.Join(homeDir(), ".unsloth", "llama.cpp", "build", "bin", "llama-server"),
 		filepath.Join(homeDir(), ".local", "share", AppName, "bin", "llama-server"),
@@ -486,6 +554,24 @@ func defaultExcludes() []string {
 		"pgdata", "pg_data", ".postgres", ".postgresql", ".mysql", ".mongodb",
 		".redis", "go", "proc", "sys", "dev",
 		"artifacts", "previews", "coverage", "htmlcov", "storybook-static",
-		"playwright-report", "cypress",
+		"playwright-report", "cypress", "test-results", ".turbo", ".svelte-kit",
+		".angular", ".expo", ".dart_tool", ".pub-cache", "DerivedData",
+		"Pods", "Carthage", "jspm_packages", ".terraform", "dist-newstyle",
+	}
+}
+
+func defaultExcludeGlobs() []string {
+	return []string{
+		"*.tmp", "*.part", "*.crdownload", "*.lock", "*.swp", "*.swo",
+		"*.so", "*.so.*", "*.a", "*.o", "*.obj", "*.dll", "*.dylib", "*.exe",
+		"*.class", "*.jar", "*.war", "*.wasm", "*.pyc", "*.pyd", "*.beam",
+		"*.pt", "*.pth", "*.onnx", "*.safetensors", "*.gguf", "*.ggml", "*.bin",
+		"*.sqlite", "*.sqlite3", "*.db", "*.db-*", "*.parquet", "*.avro",
+		"*.orc", "*.pkl", "*.npy", "*.npz", "*.h5", "*.hdf5",
+		"*.zip", "*.tar", "*.tar.*", "*.gz", "*.bz2", "*.xz", "*.7z", "*.rar",
+		"*.iso", "*.img", "*.dmg", "*.deb", "*.rpm", "*.apk",
+		"*.map", "*.min.js", "*.min.css", "package-lock.json", "pnpm-lock.yaml",
+		"yarn.lock", "Cargo.lock", "go.sum", "poetry.lock", "composer.lock",
+		"Gemfile.lock", "flake.lock",
 	}
 }

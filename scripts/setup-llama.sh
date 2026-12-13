@@ -1,11 +1,25 @@
 #!/usr/bin/env bash
-# Build a llama-server with EmbeddingGemma 2 support.
-# Usage: scripts/setup-llama.sh [git-ref]
+# Prefer an existing global llama build. Only build a local copy with --build.
 set -euo pipefail
+
+if command -v llama >/dev/null 2>&1; then
+  echo "Using global llama: $(command -v llama)"
+  echo "Set [model].binary to that path (alkali auto-adds 'serve')."
+  exit 0
+fi
+if command -v llama-server >/dev/null 2>&1; then
+  echo "Using global llama-server: $(command -v llama-server)"
+  exit 0
+fi
+if [ "${1:-}" != "--build" ]; then
+  echo "No global llama/llama-server found."
+  echo "Install a recent llama.cpp build, or run: scripts/setup-llama.sh --build"
+  exit 1
+fi
 
 DATA_DIR="${ALKALI_DATA_DIR:-$HOME/.local/share/alkali}"
 SRC="${LLAMA_SRC:-$DATA_DIR/src/llama.cpp}"
-REF="${1:-${LLAMA_REF:-master}}"
+REF="${LLAMA_REF:-master}"
 JOBS="${JOBS:-$(nproc)}"
 
 need() {

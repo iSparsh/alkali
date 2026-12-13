@@ -151,10 +151,18 @@ func (s *Server) start(ctx context.Context) error {
 		"--port", strconv.Itoa(s.cfg.Model.Port),
 		"--parallel", strconv.Itoa(s.cfg.Model.Parallel),
 	}
+	// The unified `llama` CLI exposes the server as `llama serve`; the
+	// standalone `llama-server` binary takes the same flags directly.
+	if base := filepath.Base(s.cfg.Model.Binary); base == "llama" || base == "llama.exe" {
+		args = append([]string{"serve"}, args...)
+	}
 	if s.cfg.Model.MMProj != "" {
 		if _, err := os.Stat(s.cfg.Model.MMProj); err == nil {
 			args = append(args, "--mmproj", s.cfg.Model.MMProj)
 		}
+	}
+	if s.cfg.Model.ImageMaxTokens > 0 {
+		args = append(args, "--image-max-tokens", strconv.Itoa(s.cfg.Model.ImageMaxTokens))
 	}
 	args = append(args, s.cfg.Model.ExtraArgs...)
 
@@ -233,7 +241,8 @@ func (s *Server) ownsProcess(p pidFile) bool {
 		return false
 	}
 	line := strings.ReplaceAll(string(cmdline), "\x00", " ")
-	return strings.Contains(line, "llama-server") && strings.Contains(line, filepath.Base(s.cfg.Model.TextModel))
+	return (strings.Contains(line, "llama-server") || strings.Contains(line, "llama serve")) &&
+		strings.Contains(line, filepath.Base(s.cfg.Model.TextModel))
 }
 
 func (s *Server) portOpen() bool {

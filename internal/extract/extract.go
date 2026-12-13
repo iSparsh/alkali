@@ -24,6 +24,10 @@ const MaxPartChars = 4000
 // budget. Callers must treat it as success, not failure.
 var ErrStop = errors.New("stop extraction")
 
+// ErrSkip means the file is intentionally excluded at extraction time, e.g.
+// an encrypted PDF. Indexing records it as skipped rather than failed.
+var ErrSkip = errors.New("skip file")
+
 // Extract reads src and emits parts. Media extraction requires ffmpeg; PDF
 // text requires poppler; both failures degrade to filename-only embeddings.
 func Extract(ctx context.Context, src Source, cfg *config.Config, sink Sink) error {

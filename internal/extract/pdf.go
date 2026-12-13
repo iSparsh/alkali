@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/sparsh/alkali/internal/config"
 	"github.com/sparsh/alkali/internal/util"
@@ -22,7 +23,7 @@ func extractPDF(ctx context.Context, src Source, plan Plan, cfg *config.Config, 
 	if cfg.Chunk.MaxPDFPages > 0 && budget > cfg.Chunk.MaxPDFPages {
 		budget = cfg.Chunk.MaxPDFPages
 	}
-	pageCount := pdfPageCount(ctx, src.Path)
+	pageCount, encrypted := pdfPageCount(ctx, src.Path)
 	pages := pdfTextPages(ctx, src.Path)
 	if pageCount <= 0 {
 		pageCount = len(pages)
@@ -33,16 +34,22 @@ func extractPDF(ctx context.Context, src Source, plan Plan, cfg *config.Config, 
 	for _, p := range pages {
 		totalText += len(strings.TrimSpace(p))
 	}
-	scanned := totalText < 80 || (pageCount > 0 && totalText/pageCount < cfg.Chunk.PDFPageImageMinChars)
+	usable := 0
+	for _, p := range pages {
+		if usablePDFText(p, cfg.Chunk.PDFPageImageMinChars) {
+			usable++
+		}
+	}
+	scanned := usable == 0 || (pageCount > 0 && usable*4 < pageCount)
 
 	if plan.Card && totalText > 0 {
 		var sample strings.Builder
-		for i := 0; i < len(pages) && i < 2; i++ {
+		for _, i := range spread(len(pages), min(3, len(pages))) {
+			if !usablePDFText(pages[i], cfg.Chunk.PDFPageImageMinChars) {
+				continue
+			}
 			sample.WriteString(pages[i])
 			sample.WriteByte('\n')
-		}
-		if len(pages) > 2 {
-			sample.WriteString(pages[len(pages)-1])
 		}
 		card := Summarize(src.Title, sample.String(), 600)
 		if strings.TrimSpace(card) != "" {
@@ -62,7 +69,7 @@ func extractPDF(ctx context.Context, src Source, plan Plan, cfg *config.Config, 
 		limit := min(pageCount, min(budget, 128))
 		emitted := 0
 		for _, run := range contiguousRuns(spread(pageCount, limit)) {
-			count, err := renderPDFPages(ctx, src.Path, run[0]+1, run[1]+1, cfg.Chunk.PDFDPI, sink)
+			count, err := renderPDFPages(ctx, src, cfg, run[0]+1, run[1]+1, cfg.Chunk.PDFDPI, sink)
 			if err == nil {
 				emitted += count
 			}
@@ -71,6 +78,9 @@ func extractPDF(ctx context.Context, src Source, plan Plan, cfg *config.Config, 
 			return nil
 		}
 		if len(pages) == 0 {
+			if encrypted {
+				return ErrSkip
+			}
 			return emitNameOnly(src, sink)
 		}
 	}
@@ -82,7 +92,7 @@ func extractPDF(ctx context.Context, src Source, plan Plan, cfg *config.Config, 
 	shortPages := []int{}
 	for _, i := range spread(len(pages), maxPages) {
 		text := pages[i]
-		if len(strings.TrimSpace(text)) >= cfg.Chunk.PDFPageImageMinChars {
+		if usablePDFText(text, cfg.Chunk.PDFPageImageMinChars) {
 			n, err := emitChunksBudget(src, cfg, text, i+1, remaining, sink)
 			if err != nil {
 				return err
@@ -99,7 +109,7 @@ func extractPDF(ctx context.Context, src Source, plan Plan, cfg *config.Config, 
 		if remaining <= 0 {
 			break
 		}
-		if _, err := renderPDFPages(ctx, src.Path, p, p, cfg.Chunk.PDFDPI, sink); err != nil {
+		if _, err := renderPDFPages(ctx, src, cfg, p, p, cfg.Chunk.PDFDPI, sink); err != nil {
 			continue
 		}
 		remaining--
@@ -110,21 +120,63 @@ func extractPDF(ctx context.Context, src Source, plan Plan, cfg *config.Config, 
 	return nil
 }
 
-func pdfPageCount(ctx context.Context, path string) int {
+func usablePDFText(s string, minChars int) bool {
+	t := strings.TrimSpace(s)
+	runes := []rune(t)
+	if len(runes) < minChars {
+		return false
+	}
+	letters, digits, other := 0, 0, 0
+	for _, r := range runes {
+		switch {
+		case unicode.IsLetter(r):
+			letters++
+		case unicode.IsDigit(r):
+			digits++
+		case unicode.IsSpace(r) || unicode.IsPunct(r) || unicode.IsSymbol(r):
+			other++
+		}
+	}
+	words := strings.Fields(t)
+	alphaWords, alphaLetters := 0, 0
+	for _, w := range words {
+		n := 0
+		for _, r := range w {
+			if unicode.IsLetter(r) {
+				n++
+			}
+		}
+		if n >= 2 {
+			alphaWords++
+			alphaLetters += n
+		}
+	}
+	// A page of private-use glyph IDs or math noise has almost no alphabetic
+	// material. A numeric table/form page is still usable because digits win.
+	if letters < len(runes)/5 && digits < len(runes)/2 {
+		if alphaWords < 5 || alphaLetters < 20 {
+			return false
+		}
+	}
+	return true
+}
+
+func pdfPageCount(ctx context.Context, path string) (int, bool) {
 	if !util.HasBinary("pdfinfo") {
-		return 0
+		return 0, false
 	}
 	b, err := util.RunLimited(ctx, 30*time.Second, "pdfinfo", path)
 	if err != nil {
-		return 0
+		return 0, false
 	}
 	re := regexp.MustCompile(`(?m)^Pages:\s+(\d+)`)
 	m := re.FindSubmatch(b)
 	if len(m) != 2 {
-		return 0
+		return 0, false
 	}
 	n, _ := strconv.Atoi(string(m[1]))
-	return n
+	enc := regexp.MustCompile(`(?mi)^Encrypted:\s+yes`).Match(b)
+	return n, enc
 }
 
 func pdfTextPages(ctx context.Context, path string) []string {
@@ -144,8 +196,8 @@ func pdfTextPages(ctx context.Context, path string) []string {
 }
 
 // renderPDFPages rasterizes an inclusive page range and emits one image per
-// page. It returns the number of pages emitted.
-func renderPDFPages(ctx context.Context, path string, first, last, dpi int, sink Sink) (int, error) {
+// page. When OCR is enabled it also emits the recognized text for the page.
+func renderPDFPages(ctx context.Context, src Source, cfg *config.Config, first, last, dpi int, sink Sink) (int, error) {
 	if !util.HasBinary("pdftoppm") {
 		return 0, fmt.Errorf("pdftoppm not found")
 	}
@@ -166,7 +218,7 @@ func renderPDFPages(ctx context.Context, path string, first, last, dpi int, sink
 	if first > 0 {
 		args = append(args, "-f", strconv.Itoa(first), "-l", strconv.Itoa(last))
 	}
-	args = append(args, path, prefix)
+	args = append(args, src.Path, prefix)
 	if _, err := util.RunLimited(ctx, 10*time.Minute, "pdftoppm", args...); err != nil {
 		return 0, err
 	}
@@ -191,6 +243,14 @@ func renderPDFPages(ctx context.Context, path string, first, last, dpi int, sink
 			return emitted, err
 		}
 		emitted++
+		if cfg.Index.PDFOCR {
+			text := ocrFile(ctx, filepath.Join(dir, e.Name()), cfg)
+			if text != "" {
+				if err := emitOCRText(src, cfg, text, page, sink); err != nil {
+					return emitted, err
+				}
+			}
+		}
 	}
 	if emitted == 0 {
 		return 0, fmt.Errorf("pdftoppm produced no pages")

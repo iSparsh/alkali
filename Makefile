@@ -10,18 +10,18 @@ install: build
 	install -Dm755 $(BIN) $(HOME)/.local/bin/alkali
 
 test:
-	go test ./...
+	timeout 180s go test -timeout 120s ./...
 
 race:
-	go test -race ./...
+	timeout 300s go test -timeout 240s -race ./...
 
 bench:
-	go test ./internal/vecstore -bench=. -benchmem -run=^$
+	timeout 120s go test ./internal/vecstore -bench=. -benchmem -run=^$ -timeout 90s
 
 fuzz:
-	go test ./internal/extract -run=^$$ -fuzz=FuzzChunkText -fuzztime=15s
-	go test ./internal/extract -run=^$$ -fuzz=FuzzStructuredSample -fuzztime=15s
-	go test ./internal/query -run=^$$ -fuzz=FuzzParse -fuzztime=10s
+	timeout 90s go test -timeout 60s ./internal/extract -run=^$$ -fuzz=FuzzChunkText -fuzztime=15s
+	timeout 90s go test -timeout 60s ./internal/extract -run=^$$ -fuzz=FuzzStructuredSample -fuzztime=15s
+	timeout 90s go test -timeout 60s ./internal/query -run=^$$ -fuzz=FuzzParse -fuzztime=10s
 
 fmt:
 	gofmt -w ./cmd ./internal

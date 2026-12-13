@@ -79,6 +79,59 @@ Implications adopted:
 - The test suite asserts invariants and wire formats, not corpus-dependent
   thresholds; fuzzing covers parser/chunker edge cases.
 
+## PDF parsing
+
+- **Docling/Marker/MinerU/PyMuPDF4LLM comparison (2026)** —
+  <https://docling.org/compare> and
+  <https://andrew.ooo/answers/best-open-source-pdf-parsers-for-rag-2026/>
+  - Text-layer readers are ~0.03–0.7 s/page; Docling default ~1.8–6.6 s/page on
+    CPU; Marker ~90 s/page on CPU but much faster on GPU; MinerU CPU ~6 s/page.
+  - Docling is MIT and layout/table aware; Marker has strong GPU throughput but
+    weight-licence terms; MinerU is strongest for formulas/complex layouts.
+- **olmOCR-bench / parser evaluations** — <https://github.com/allenai/olmocr>
+  - Tables, reading order and scans are where text-layer extraction loses.
+  - Every parser that only reads the text layer lands around 29–44% on the
+    full benchmark; a local layout parser is justified for hard PDFs, not for
+    clean born-digital ones.
+- **Measured locally**: `pdftotext -layout` on a 371-page book took ~2.2 s; on a
+  60-page form ~0.3 s. The 371-page book's text layer is glyph-garbage, which is
+  why Alkali now detects unusable text and routes that page to raster+OCR.
+
+Implication: keep Poppler for speed and born-digital PDFs; add OCR fallback for
+scans/garbled pages; make a layout parser (Docling) an optional engine for
+table/multi-column documents rather than a default dependency.
+
+## Chunking evidence
+
+- **Chroma evaluation** — <https://research.trychroma.com/evaluating-chunking>
+  - 200–400-token chunks were competitive; large overlap rarely helps.
+- **Multi-objective chunking 2026** — <https://arxiv.org/html/2608.16586>
+  - Expensive/semantic chunkers rarely produce robust gains; chunking is a
+    multi-objective tradeoff (recall, context, index size, throughput).
+- **256-token / 25%-overlap study** — <https://journal.50sea.com/index.php/IJIST/article/download/2053/3620/26439>
+  - 256/64 gave the best recall/F1 balance in that setup; no-overlap was lower.
+- **Chunk size surveys** — <https://broadrouter.com/blog/rag-chunk-size-overlap>
+  - 256–512 tokens for factoid retrieval; 1,024 or page-level for analytical
+    questions; no universal best size.
+
+Alkali's 1,200 characters is roughly 300 tokens for English prose, with 200
+characters (~17%) overlap: inside the published range, but deliberately a
+starting point, not a proven optimum for this corpus. Treat it as a tunable
+hyperparameter and validate with `alkali eval` before changing.
+
+## Model capabilities used by the design
+
+- Interleaved text + image/audio/video in one embedding:
+  <https://gemma.ai/models/embeddinggemma/multimodal>
+- Image soft-token budget 70–1120; video 140 tokens/frame; audio 25 tokens/s:
+  <https://gemma.ai/models/embeddinggemma/model-card-v2>
+- MRL 768/512/256/128; 256 retains most quality but multimodal loss is larger:
+  <https://9io.ai/blog/embeddinggemma-2-multimodal-search>
+
+Not yet used: interleaved page-image + OCR embeddings, multi-frame video clip
+embeddings, and a 256-d index profile. They are plausible next improvements,
+but need an eval comparison before becoming defaults.
+
 ## Serving
 
 - llama.cpp `llama-server` is used because EmbeddingGemma 2 multimodal support

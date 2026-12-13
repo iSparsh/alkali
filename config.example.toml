@@ -7,6 +7,8 @@
   # roots = ["~/Documents", "~/Projects", "~/Pictures"]
   roots = ["~"]
   data_dir = "~/.local/share/alkali"
+  # Logs/state follow XDG_STATE_HOME; default ~/.local/state/alkali.
+  # state_dir = "~/.local/state/alkali"
   # Directory basenames skipped anywhere in the tree.
   exclude_dirs = [".git", ".hg", ".svn", "node_modules", "bower_components", ".npm", ".yarn", "site-packages", "__pycache__", ".venv", "venv", ".tox", ".pytest_cache", ".eggs", "dist", "build", "out", "bin", "obj", "target", "vendor", ".gradle", ".m2", "bundle", ".cache", ".next", ".nuxt", ".serverless", ".Trash", ".Trash-1000", "Library", ".cargo", ".rustup", ".pyenv", ".rbenv", ".nvm", ".composer", ".gem", ".idea", ".vscode", "pgdata", "pg_data", ".postgres", ".postgresql", ".mysql", ".mongodb", ".redis", "go", "proc", "sys", "dev"]
   exclude_globs = ["*.tmp", "*.part", "*.crdownload"]
@@ -17,13 +19,19 @@
   max_depth = 6                   # filesystem walk depth
   follow_symlinks = false
   skip_hidden = true
+  skip_other = true              # binaries, object files, archives, caches
+  respect_gitignore = true       # use git ls-files in repositories
   # Code is high-volume and better served by ripgrep/LSP. Off by default.
   index_code = false
   max_code_bytes = 524288        # skip large code files even when enabled
   min_image_bytes = 4096         # skip icons/thumbnails
+  skip_sensitive = true          # .env, keys, credentials, signatures
+  skip_locked = true             # office/lock marker files
+  pdf_ocr = true                 # OCR rasterized PDF pages
   workers = 8                     # reserved for parallel extraction
   ocr = true                      # Tesseract text from images
   ocr_languages = "eng"
+  ocr_min_confidence = 55         # drop handwritten/blurred OCR text
   watch_interval = "5m"           # `alkali index --watch`
   face_detect = false             # reserved
 
@@ -34,10 +42,8 @@
   dsearch_metastore = "~/.cache/danksearch/meta.db"
 
 [model]
-  # llama-server built with EmbeddingGemma 2 support.
-  # scripts/setup-llama.sh builds to:
-  #   ~/.local/share/alkali/src/llama.cpp/build/bin/llama-server
-  binary = "llama-server"
+  # Unified `llama` CLI (auto-adds `serve`) or a standalone llama-server.
+  binary = "llama"
   text_model = "~/.local/share/alkali/models/embeddinggemma-2-Q8_0.gguf"
   mmproj = "~/.local/share/alkali/models/mmproj-embeddinggemma-2-Q8_0.gguf"
   host = "127.0.0.1"
@@ -47,6 +53,8 @@
   batch = 2048
   ubatch = 2048
   parallel = 1
+  # Vision soft-token budget: 70, 140, 280, 560, 1120.
+  image_max_tokens = 280
   # MRL width: 768, 512, 256 or 128. Rebuild with --full after changing.
   dim = 768
   auto_start = true

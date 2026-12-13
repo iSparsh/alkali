@@ -142,6 +142,12 @@ assets, lockfiles and generated-code banners are skipped. `min_image_bytes`
 timings, chunk count and reused count are stored and shown by
 `alkali inspect`.
 
+Sensitive and locked files are filtered before chunking: `.env`, key material,
+credential stores, `.ssh`/`.aws`/`.gnupg`, signature blobs, office lock markers
+and files whose first 16 KiB looks like a private key or secret assignment.
+Encrypted PDFs are detected with `pdfinfo` and recorded as skipped rather than
+failed. `skip_sensitive` and `skip_locked` default to true.
+
 ### 6.1 Structured data
 
 Embedding every row of a 5,000-row CSV or every record of a JSON export is
@@ -225,8 +231,15 @@ applies to images, frames and audio windows.
 ### 6.4 Scanned PDFs and OCR
 
 - Text pages use `pdftotext` (poppler) and become text chunks with page numbers.
-- Pages with little text are rasterized (`pdftoppm`, JPEG, max 1400 px) and
-  embedded visually.
+- Pages with little or no text are rasterized (`pdftoppm`, JPEG, max 1400 px),
+  embedded visually, and **OCR'd** with Tesseract when `pdf_ocr` is enabled, so
+  scans gain exact-text chunks as well as visual vectors.
+- Pages whose text layer is garbled (private-use glyphs, math noise, broken
+  font encoding) are treated as image pages and routed to the raster/OCR path.
+- OCR text is accepted only when Tesseract's mean word confidence is at least
+  `ocr_min_confidence` (default 55). Handwritten pages usually score in the
+  20s; they keep their image vector but do not inject garbage text into the
+  index.
 - A fully scanned PDF is sampled across the document, not cut off after the
   first N pages; the visual budget is capped so a 1,000-page scan does not take
   hours.

@@ -141,6 +141,31 @@ func (c *Client) EmbedImage(ctx context.Context, data []byte, mime string) ([]fl
 	return vecs[0], nil
 }
 
+// EmbedImageText embeds an interleaved text + image input (one vector). This
+// is available for visual documents where OCR text and the page image should
+// share one representation; the default index still stores them separately so
+// exact-text retrieval stays independent.
+func (c *Client) EmbedImageText(ctx context.Context, text string, data []byte, mime string) ([]float32, error) {
+	if mime == "" {
+		mime = "image/jpeg"
+	}
+	url := "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data)
+	input := []map[string]any{{
+		"content": []map[string]any{
+			{"type": "text", "text": text},
+			{"type": "image_url", "image_url": map[string]any{"url": url}},
+		},
+	}}
+	vecs, err := c.do(ctx, request{Input: input, EncodingFormat: "float"})
+	if err != nil {
+		return nil, err
+	}
+	if len(vecs) != 1 {
+		return nil, fmt.Errorf("embed image+text: expected one vector, got %d", len(vecs))
+	}
+	return vecs[0], nil
+}
+
 // EmbedAudio embeds one complete WAV buffer (16 kHz mono recommended).
 func (c *Client) EmbedAudio(ctx context.Context, wav []byte) ([]float32, error) {
 	input := []map[string]any{{

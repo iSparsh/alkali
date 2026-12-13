@@ -67,6 +67,10 @@ func TestEmbedImageAndAudioShapes(t *testing.T) {
 			_, err := c.EmbedAudio(context.Background(), []byte("wav"))
 			return err
 		}, "input_audio"},
+		{"image_text", func(c *Client) error {
+			_, err := c.EmbedImageText(context.Background(), "a page", []byte("img"), "image/png")
+			return err
+		}, "text"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

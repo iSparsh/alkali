@@ -98,6 +98,8 @@ func testConfig(t *testing.T, srv *httptest.Server) (*config.Config, string) {
 	cfg := config.Default()
 	cfg.Index.Roots = []string{dir}
 	cfg.Index.DataDir = filepath.Join(dir, ".alkali-data")
+	cfg.Index.StateDir = filepath.Join(dir, ".state")
+	t.Setenv("XDG_RUNTIME_DIR", filepath.Join(dir, ".runtime"))
 	cfg.Index.SkipHidden = true
 	cfg.Index.MaxDepth = 0
 	cfg.Index.OCR = false

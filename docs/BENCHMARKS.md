@@ -54,6 +54,17 @@ Real corpus: 502 files / 7,434 chunks across Desktop, Documents and screenshots.
 OCR is the slow path (Tesseract per image). Without OCR, images are ~0.3–0.7 s
 each.
 
+PDF timing on the same machine:
+
+| PDF | Result |
+|---|---|
+| 371-page book, born-digital | ~2.3 s `pdftotext`, 499 chunks, ~6 s embedding |
+| 60-page tax form | ~0.3 s `pdftotext`, 368 chunks, ~5 s first embedding |
+| scanned PDF | raster + OCR adds roughly 0.5–1 s/page; pages sampled/capped |
+
+Code indexing is off by default; opt-in with `--code`, skipping generated and
+oversized files.
+
 ## Retrieval quality (development query set)
 
 10 queries, expected paths labeled by hand, run with `alkali eval`:

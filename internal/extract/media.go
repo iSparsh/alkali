@@ -38,22 +38,8 @@ func extractImage(ctx context.Context, src Source, plan Plan, cfg *config.Config
 	if tmp != "" {
 		ocrPath = tmp
 	}
-	langs := cfg.Index.OCRLanguages
-	if langs == "" {
-		langs = "eng"
-	}
-	var env []string
-	if dir := cfg.OCRDataDir(); dir != "" {
-		if _, err := os.Stat(filepath.Join(dir, "eng.traineddata")); err == nil {
-			env = append(env, "TESSDATA_PREFIX="+dir)
-		}
-	}
-	out, err := util.RunEnvLimited(ctx, 90*time.Second, env, "tesseract", ocrPath, "stdout", "-l", langs, "--psm", "3")
-	if err != nil {
-		return nil // OCR is a bonus; the image vector already exists.
-	}
-	text := strings.TrimSpace(string(out))
-	if len([]rune(text)) < 8 {
+	text := ocrFile(ctx, ocrPath, cfg)
+	if text == "" {
 		return nil
 	}
 	budget := effectiveBudget(plan, cfg) - 1
@@ -66,6 +52,89 @@ func extractImage(ctx context.Context, src Source, plan Plan, cfg *config.Config
 	}
 	for _, c := range chunks {
 		if err := sink(Part{Modality: ModalityText, Text: c}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ocrFile returns Tesseract text for path when confidence is high enough.
+// Handwritten pages often produce fluent-looking garbage at low confidence;
+// they keep their image vector but do not pollute the text index.
+func ocrFile(ctx context.Context, path string, cfg *config.Config) string {
+	if !cfg.Index.OCR || !util.HasBinary("tesseract") {
+		return ""
+	}
+	langs := cfg.Index.OCRLanguages
+	if langs == "" {
+		langs = "eng"
+	}
+	base := filepath.Join(os.TempDir(), fmt.Sprintf("alkali-ocr-%d", time.Now().UnixNano()))
+	defer os.Remove(base + ".tsv")
+	var env []string
+	if dir := cfg.OCRDataDir(); dir != "" {
+		if _, err := os.Stat(filepath.Join(dir, "eng.traineddata")); err == nil {
+			env = append(env, "TESSDATA_PREFIX="+dir)
+		}
+	}
+	_, err := util.RunEnvLimited(ctx, 90*time.Second, env, "tesseract", path, base,
+		"-l", langs, "--psm", "3", "-c", "tessedit_create_tsv=1")
+	if err != nil {
+		return ""
+	}
+	b, err := os.ReadFile(base + ".tsv")
+	if err != nil {
+		return ""
+	}
+	text, conf, words := parseTesseractTSV(b)
+	if words < 3 || conf < float64(cfg.Index.OCRMinConfidence) {
+		return ""
+	}
+	return strings.TrimSpace(text)
+}
+
+func parseTesseractTSV(b []byte) (text string, conf float64, words int) {
+	lines := strings.Split(string(b), "\n")
+	var out []string
+	var total float64
+	lastLine := ""
+	for i, line := range lines {
+		if i == 0 || line == "" {
+			continue
+		}
+		f := strings.Split(line, "\t")
+		if len(f) < 12 || f[0] != "5" {
+			continue
+		}
+		c, err := strconv.ParseFloat(f[10], 64)
+		if err != nil || c < 0 {
+			continue
+		}
+		word := f[11]
+		if strings.TrimSpace(word) == "" {
+			continue
+		}
+		if lastLine != "" && f[4] != lastLine {
+			out = append(out, "\n")
+		}
+		lastLine = f[4]
+		out = append(out, word)
+		total += c
+		words++
+	}
+	if words == 0 {
+		return "", 0, 0
+	}
+	return strings.Join(out, " "), total / float64(words), words
+}
+
+func emitOCRText(src Source, cfg *config.Config, text string, page int, sink Sink) error {
+	chunks := ChunkText(text, cfg.Chunk.TextChars, cfg.Chunk.TextOverlap)
+	if len(chunks) > 4 {
+		chunks = chunks[:4]
+	}
+	for _, c := range chunks {
+		if err := sink(Part{Modality: ModalityText, Text: c, Page: page}); err != nil {
 			return err
 		}
 	}

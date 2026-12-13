@@ -17,6 +17,7 @@ import (
 	"github.com/sparsh/alkali/internal/corpus"
 	"github.com/sparsh/alkali/internal/embed"
 	"github.com/sparsh/alkali/internal/extract"
+	"github.com/sparsh/alkali/internal/sensitive"
 	"github.com/sparsh/alkali/internal/store"
 	"github.com/sparsh/alkali/internal/vecstore"
 )
@@ -164,6 +165,28 @@ func Run(ctx context.Context, cfg *config.Config, opts Options, out io.Writer) (
 	// Remove rows whose file no longer exists. Paths that exist but were not
 	// discovered (e.g. a stale dsearch list) are left alone.
 	for path, st := range states {
+		if cfg.Index.SkipSensitive && sensitive.IsPath(path) {
+			if err := db.DeleteFile(path); err != nil {
+				return nil, err
+			}
+			stats.Pruned++
+			continue
+		}
+		if cfg.Index.SkipLocked && sensitive.IsLocked(path) {
+			if err := db.DeleteFile(path); err != nil {
+				return nil, err
+			}
+			stats.Pruned++
+			continue
+		}
+		if cfg.Index.SkipSensitive && (st.Kind == store.KindText || st.Kind == store.KindCode || st.Kind == store.KindOther) &&
+			sensitive.FileContentSensitive(path) {
+			if err := db.DeleteFile(path); err != nil {
+				return nil, err
+			}
+			stats.Pruned++
+			continue
+		}
 		if st.Kind == store.KindCode && cfg.Index.MaxCodeBytes > 0 && st.Size > cfg.Index.MaxCodeBytes {
 			if err := db.DeleteFile(path); err != nil {
 				return nil, err
@@ -185,7 +208,7 @@ func Run(ctx context.Context, cfg *config.Config, opts Options, out io.Writer) (
 	work := make([]extract.Source, 0, len(files))
 	for _, f := range files {
 		st, ok := states[f.Path]
-		if !ok || opts.Full || opts.Force || st.Status != "ok" || st.MtimeNS != f.MtimeNS || st.Size != f.Size {
+		if !ok || opts.Full || opts.Force || (st.Status != "ok" && st.Status != "skipped") || st.MtimeNS != f.MtimeNS || st.Size != f.Size {
 			work = append(work, f)
 		} else {
 			stats.Skipped++
@@ -457,6 +480,21 @@ func (ix *indexer) process(ctx context.Context, src extract.Source) error {
 		rollback()
 		_ = db.MarkError(src.Path, src.Size, src.MtimeNS, src.Ext, src.Kind, src.Title, err.Error())
 		return err
+	}
+	if errors.Is(extractErr, extract.ErrSkip) {
+		file.Status = "skipped"
+		file.Reason = "skipped by policy (encrypted/locked/sensitive)"
+		file.ChunkCount = 0
+		file.IndexedAt = time.Now().Unix()
+		if _, err := db.UpsertFile(file); err != nil {
+			rollback()
+			return err
+		}
+		if err := db.Commit(); err != nil {
+			return err
+		}
+		ix.stats.Skipped++
+		return nil
 	}
 	if extractErr != nil && !errors.Is(extractErr, extract.ErrStop) && chunks == 0 {
 		// Last resort: make the file findable by name rather than retrying the

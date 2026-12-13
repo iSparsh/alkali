@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/sparsh/alkali/internal/config"
 	"github.com/sparsh/alkali/internal/extract"
+	"github.com/sparsh/alkali/internal/sensitive"
 	"github.com/sparsh/alkali/internal/store"
 )
 
@@ -34,7 +36,7 @@ func Discover(cfg *config.Config, source string) ([]extract.Source, error) {
 		if len(paths) == 0 {
 			return nil, fmt.Errorf("dsearch metastore %s yielded no files", cfg.Candidate.DsearchMetastore)
 		}
-		return buildSources(cfg, paths), nil
+		return buildSources(cfg, filterGitIgnored(cfg, paths)), nil
 	case "walk":
 		paths, err := walkPaths(cfg)
 		if err != nil {
@@ -46,7 +48,7 @@ func Discover(cfg *config.Config, source string) ([]extract.Source, error) {
 		// bounded walk, so files added since dsearch last synced still appear.
 		seen := map[string]struct{}{}
 		if paths, err := dsearchPaths(cfg); err == nil {
-			for p := range paths {
+			for p := range filterGitIgnored(cfg, paths) {
 				seen[p] = struct{}{}
 			}
 		}
@@ -103,6 +105,9 @@ func walkPaths(cfg *config.Config) (map[string]struct{}, error) {
 		if err != nil || !st.IsDir() {
 			continue
 		}
+		if cfg.Index.RespectGitignore && addGitRepo(cfg, root, seen) {
+			continue
+		}
 		err = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 			if err != nil {
 				return nil // unreadable subtree: keep going
@@ -112,6 +117,9 @@ func walkPaths(cfg *config.Config) (map[string]struct{}, error) {
 			}
 			name := d.Name()
 			if d.IsDir() {
+				if cfg.Index.RespectGitignore && addGitRepo(cfg, path, seen) {
+					return filepath.SkipDir
+				}
 				if excludedDir(cfg, name) || (cfg.Index.SkipHidden && strings.HasPrefix(name, ".")) {
 					return filepath.SkipDir
 				}
@@ -143,6 +151,96 @@ func walkPaths(cfg *config.Config) (map[string]struct{}, error) {
 	return seen, nil
 }
 
+// addGitRepo adds the tracked and non-ignored untracked files of a git repo,
+// respecting .gitignore. It returns false when repo is not a git worktree or
+// git is unavailable, so callers fall back to the normal walk.
+func addGitRepo(cfg *config.Config, repo string, seen map[string]struct{}) bool {
+	if _, err := os.Stat(filepath.Join(repo, ".git")); err != nil {
+		return false
+	}
+	out, err := exec.Command("git", "-C", repo, "ls-files", "--cached", "--others", "--exclude-standard", "-z").Output()
+	if err != nil {
+		return false
+	}
+	for _, rel := range strings.Split(string(out), "\x00") {
+		if rel == "" {
+			continue
+		}
+		p := filepath.Join(repo, filepath.FromSlash(rel))
+		if excluded(cfg, p) {
+			continue
+		}
+		seen[p] = struct{}{}
+	}
+	return true
+}
+
+// filterGitIgnored removes dsearch paths that live in a git repository and
+// match its ignore rules. dsearch does not expose ignore rules itself, so git
+// is the authority. One `git check-ignore` process is used per repository.
+func filterGitIgnored(cfg *config.Config, paths map[string]struct{}) map[string]struct{} {
+	if !cfg.Index.RespectGitignore {
+		return paths
+	}
+	rootCache := map[string]string{}
+	type group struct {
+		root string
+		rel  map[string]string
+	}
+	groups := map[string]*group{}
+	for p := range paths {
+		dir := filepath.Dir(p)
+		root, ok := rootCache[dir]
+		if !ok {
+			root = findGitRoot(dir)
+			rootCache[dir] = root
+		}
+		if root == "" {
+			continue
+		}
+		g := groups[root]
+		if g == nil {
+			g = &group{root: root, rel: map[string]string{}}
+			groups[root] = g
+		}
+		if rel, err := filepath.Rel(root, p); err == nil {
+			g.rel[filepath.ToSlash(rel)] = p
+		}
+	}
+	for _, g := range groups {
+		var stdin strings.Builder
+		for rel := range g.rel {
+			stdin.WriteString(rel)
+			stdin.WriteByte(0)
+		}
+		cmd := exec.Command("git", "-C", g.root, "check-ignore", "--stdin", "-z")
+		cmd.Stdin = strings.NewReader(stdin.String())
+		out, _ := cmd.Output()
+		for _, rel := range strings.Split(string(out), "\x00") {
+			if rel == "" {
+				continue
+			}
+			if p, ok := g.rel[filepath.ToSlash(rel)]; ok {
+				delete(paths, p)
+			}
+		}
+	}
+	return paths
+}
+
+func findGitRoot(dir string) string {
+	for {
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+		dir = parent
+	}
+}
+
 func buildSources(cfg *config.Config, paths map[string]struct{}) []extract.Source {
 	out := make([]extract.Source, 0, len(paths))
 	dataDir := filepath.Clean(cfg.Index.DataDir)
@@ -156,6 +254,12 @@ func buildSources(cfg *config.Config, paths map[string]struct{}) []extract.Sourc
 			continue
 		}
 		kind, ext := extract.Detect(p)
+		if cfg.Index.SkipLocked && sensitive.IsLocked(p) {
+			continue
+		}
+		if cfg.Index.SkipSensitive && sensitive.IsPath(p) {
+			continue
+		}
 		if kind == store.KindCode {
 			if !cfg.Index.IndexCode {
 				continue
@@ -169,6 +273,14 @@ func buildSources(cfg *config.Config, paths map[string]struct{}) []extract.Sourc
 		}
 		if kind == store.KindImage && cfg.Index.MinImageBytes > 0 && st.Size() < cfg.Index.MinImageBytes {
 			continue
+		}
+		if kind == store.KindOther && cfg.Index.SkipOther {
+			continue
+		}
+		if cfg.Index.SkipSensitive && (kind == store.KindText || kind == store.KindCode || kind == store.KindOther) {
+			if sensitive.FileContentSensitive(p) {
+				continue
+			}
 		}
 		rel := p
 		for _, root := range cfg.Index.Roots {
