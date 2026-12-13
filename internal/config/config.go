@@ -144,6 +144,10 @@ type ModelConfig struct { // Binary is the llama-server executable.
 	Dim int `toml:"dim"`
 	// AutoStart starts llama-server on demand for index/search.
 	AutoStart bool `toml:"auto_start"`
+	// AutoStop stops a server Alkali started when the command that needed it
+	// finishes. Servers started explicitly with `alkali server start`, or
+	// already running before the command, are left alone.
+	AutoStop bool `toml:"auto_stop"`
 	// StartupTimeout seconds.
 	StartupTimeout int `toml:"startup_timeout"`
 	// ExtraArgs are appended to the llama-server command line.
@@ -325,6 +329,7 @@ func Default() *Config {
 			ImageMaxTokens: 280,
 			Dim:            DefaultDim,
 			AutoStart:      true,
+			AutoStop:       true,
 			StartupTimeout: 90,
 		},
 		Chunk: ChunkConfig{

@@ -393,9 +393,19 @@ func newWatchCmd() *cobra.Command {
 			if interval <= 0 {
 				interval = 5 * time.Minute
 			}
+			server := embed.NewServer(cfg)
+			wasRunning := server.Status(cmd.Context()).Running
+			if !wasRunning && cfg.Model.AutoStop {
+				// A watcher keeps the model warm while it runs, then releases it.
+				defer func() {
+					if err := server.Stop(); err != nil {
+						fmt.Fprintf(cmd.ErrOrStderr(), "warning: could not stop embedding server: %v\n", err)
+					}
+				}()
+			}
 			fmt.Printf("Watching every %s (Ctrl-C to stop)\n", interval)
 			run := func() {
-				stats, err := index.Run(cmd.Context(), cfg, index.Options{}, cmd.ErrOrStderr())
+				stats, err := index.Run(cmd.Context(), cfg, index.Options{KeepServer: true}, cmd.ErrOrStderr())
 				if err != nil {
 					fmt.Fprintf(cmd.ErrOrStderr(), "index: %v\n", err)
 					return

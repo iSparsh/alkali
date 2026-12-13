@@ -99,39 +99,51 @@ func (s *Server) Status(ctx context.Context) Status {
 
 // Ensure starts llama-server when needed and waits until it is healthy.
 func (s *Server) Ensure(ctx context.Context) error {
+	_, err := s.EnsureTracked(ctx)
+	return err
+}
+
+// EnsureTracked is Ensure plus a report of whether this call started the
+// server. A server that was already healthy, or that another process was
+// starting, reports false.
+func (s *Server) EnsureTracked(ctx context.Context) (bool, error) {
 	if s.Health(ctx) {
-		return nil
+		return false, nil
 	}
 	if !s.cfg.Model.AutoStart {
-		return fmt.Errorf("embedding server is not running at %s (auto_start is off)", s.cfg.EmbeddingURL())
+		return false, fmt.Errorf("embedding server is not running at %s (auto_start is off)", s.cfg.EmbeddingURL())
 	}
 	if err := s.cfg.EnsureDirs(); err != nil {
-		return err
+		return false, err
 	}
 	unlock, err := s.lock(ctx)
 	if err != nil {
 		// Another process is starting it; wait for health instead.
-		return s.waitHealthy(ctx)
+		return false, s.waitHealthy(ctx)
 	}
 	defer unlock()
 
 	if s.Health(ctx) {
-		return nil
+		return false, nil
 	}
 	// A previous process may still be loading.
 	if p, ok := s.readPID(); ok && s.ownsProcess(p) {
 		if err := s.waitHealthy(ctx); err == nil {
-			return nil
+			return false, nil
 		}
 		_ = s.kill(p.PID)
 	}
 	if s.portOpen() {
-		return fmt.Errorf("port %d is in use by a process Alkali did not start; set model.port to a free port", s.cfg.Model.Port)
+		return false, fmt.Errorf("port %d is in use by a process Alkali did not start; set model.port to a free port", s.cfg.Model.Port)
 	}
 	if err := s.start(ctx); err != nil {
-		return err
+		return false, err
 	}
-	return s.waitHealthy(ctx)
+	if err := s.waitHealthy(ctx); err != nil {
+		_ = s.Stop()
+		return false, err
+	}
+	return true, nil
 }
 
 func (s *Server) start(ctx context.Context) error {

@@ -44,6 +44,9 @@ type Options struct {
 	Exts   []string // hard extension filter, e.g. .pdf
 	Paths  []string // only these absolute paths (substring match)
 	DryRun bool
+	// KeepServer leaves a server started for this run running. Watch uses it
+	// so a long-running watcher does not reload the model every tick.
+	KeepServer bool
 	// Progress receives throttled ingestion snapshots. It may be nil.
 	Progress func(ProgressInfo)
 }
@@ -248,8 +251,16 @@ func Run(ctx context.Context, cfg *config.Config, opts Options, out io.Writer) (
 	if out != nil {
 		fmt.Fprintf(out, "Embedding server: %s\n", cfg.EmbeddingURL())
 	}
-	if err := server.Ensure(ctx); err != nil {
+	startedServer, err := server.EnsureTracked(ctx)
+	if err != nil {
 		return nil, err
+	}
+	if startedServer && cfg.Model.AutoStop && !opts.KeepServer {
+		defer func() {
+			if err := server.Stop(); err != nil && out != nil {
+				fmt.Fprintf(out, "warning: could not stop embedding server: %v\n", err)
+			}
+		}()
 	}
 	client := embed.NewClientWithConcurrency(cfg.EmbeddingURL(), cfg.Model.Dim, embed.ResolveParallel(cfg))
 	writer, err := vecstore.OpenWriter(cfg.VectorPath(), cfg.Model.Dim)

@@ -293,11 +293,17 @@ alkali inspect <path>            # why a file was indexed this way, and its chun
 alkali lint                      # capped files, errors, metadata-only, dedup ratio
 alkali eval --queries queries.json --failures
 
-alkali server start|stop|status
+alkali server start|stop|status   # start is explicit and stays running
 alkali model install|status
 ```
 
 Search, index, status, model, server, eval, lint and inspect accept `--json`.
+
+A one-shot `index` or `search` starts llama-server only when needed and stops it
+when the command finishes (`model.auto_stop = true`). A server you started with
+`alkali server start`, or one that was already running, is left alone. Use
+`auto_stop = false` or run `alkali server start` if you want a warm server for
+repeated searches.
 `alkali search --debug` prints the parsed query, the resolved time window,
 channel ranks, and per-stage timings.
 
@@ -394,6 +400,7 @@ The generated config is at `~/.config/alkali/config.toml`; see
 | `candidate.source` | `auto` | `auto` = dsearch ∪ walk; also `dsearch` or `walk`. |
 | `model.dim` | `512` | MRL: 128/256/512/768. Rebuild with `--full` to change. |
 | `model.parallel` | `0` | llama-server slots; `0` auto-selects from free VRAM. |
+| `model.auto_stop` | `true` | Stop a server Alkali started when the command ends. `server start` and pre-existing servers stay up. |
 | `model.low_priority` | `true` | Run llama-server under nice so foreground work wins. |
 | `model.image_max_tokens` | 280 | Vision budget 70–1120; raise for diagrams/pages. |
 | `model.port` | `18080` | Avoids the common 8080. |

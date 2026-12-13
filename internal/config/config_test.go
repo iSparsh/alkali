@@ -19,6 +19,9 @@ func TestDefaultValid(t *testing.T) {
 	if cfg.Model.Parallel != 0 {
 		t.Fatalf("parallel = %d, want auto (0)", cfg.Model.Parallel)
 	}
+	if !cfg.Model.AutoStop {
+		t.Fatal("auto_stop should default to true")
+	}
 	if cfg.Index.OCRImages || cfg.Index.OCRScreenshots {
 		t.Fatal("image OCR should be opt-in")
 	}

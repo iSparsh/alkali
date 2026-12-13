@@ -75,6 +75,10 @@ type Searcher struct {
 	files  map[int64]*store.File
 	byPath map[string]int64
 	client *embed.Client
+
+	serverMu      sync.Mutex
+	server        *embed.Server
+	serverStarted bool
 }
 
 // Open loads metadata and maps the vector file.
@@ -112,13 +116,39 @@ func Open(cfg *config.Config) (*Searcher, error) {
 	}, nil
 }
 
-// Close releases the database and mapping.
+// Close releases the database and mapping. It also stops a server that this
+// Searcher started, unless model.auto_stop is off.
 func (s *Searcher) Close() error {
 	err := s.reader.Close()
 	if cerr := s.db.Close(); err == nil {
 		err = cerr
 	}
+	s.serverMu.Lock()
+	srv := s.server
+	stop := srv != nil && s.serverStarted && s.cfg.Model.AutoStop
+	s.serverMu.Unlock()
+	if stop {
+		if serr := srv.Stop(); err == nil {
+			err = serr
+		}
+	}
 	return err
+}
+
+func (s *Searcher) ensureServer(ctx context.Context) error {
+	s.serverMu.Lock()
+	defer s.serverMu.Unlock()
+	if s.server == nil {
+		s.server = embed.NewServer(s.cfg)
+	}
+	started, err := s.server.EnsureTracked(ctx)
+	if err != nil {
+		return err
+	}
+	if started {
+		s.serverStarted = true
+	}
+	return nil
 }
 
 // Count returns the number of files and chunks.
@@ -142,7 +172,7 @@ func (s *Searcher) Search(ctx context.Context, raw string, opts Options) (*Respo
 	// Semantic channel.
 	var qvec []float32
 	t0 := time.Now()
-	if err := embed.NewServer(s.cfg).Ensure(ctx); err != nil {
+	if err := s.ensureServer(ctx); err != nil {
 		resp.Warnings = append(resp.Warnings, "embedding server unavailable: "+err.Error())
 	} else {
 		text := embed.QueryText(p.EmbedText())

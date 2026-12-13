@@ -61,7 +61,8 @@
   image_max_tokens = 280
   # MRL width: 768, 512, 256 or 128. Rebuild with --full after changing.
   dim = 512
-  auto_start = true
+  auto_start = true              # start llama-server on demand
+  auto_stop = true               # stop it when a one-shot command ends
   startup_timeout = 90
   low_priority = true
   # extra_args = ["--flash-attn", "on"]
