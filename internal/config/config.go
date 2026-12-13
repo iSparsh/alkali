@@ -20,10 +20,14 @@ const (
 	SchemaVersion = 1
 	// EmbeddingDim is EmbeddingGemma 2's native output width.
 	EmbeddingDim = 768
+	// DefaultDim is the MRL width used for new indexes.
+	DefaultDim = 512
 )
 
 // Config is the complete Alkali configuration.
 type Config struct {
+	// Onboarded is flipped after the first-run setup wizard.
+	Onboarded bool            `toml:"onboarded"`
 	Index     IndexConfig     `toml:"index"`
 	Candidate CandidateConfig `toml:"candidate"`
 	Model     ModelConfig     `toml:"model"`
@@ -291,7 +295,7 @@ func Default() *Config {
 			OCRLanguages:     "eng",
 			OCRMinConfidence: 55,
 			OCRImages:        false,
-			OCRScreenshots:   true,
+			OCRScreenshots:   false,
 			WatchInterval:    "5m",
 		},
 		Candidate: CandidateConfig{
@@ -315,11 +319,11 @@ func Default() *Config {
 			Context:        8192,
 			Batch:          2048,
 			UBatch:         2048,
-			Parallel:       2,
+			Parallel:       0,
 			LowPriority:    true,
 			VRAMReserveMB:  2048,
 			ImageMaxTokens: 280,
-			Dim:            EmbeddingDim,
+			Dim:            DefaultDim,
 			AutoStart:      true,
 			StartupTimeout: 90,
 		},

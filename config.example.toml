@@ -1,6 +1,8 @@
 # Alkali configuration.
 # Copy to ~/.config/alkali/config.toml, or run `alkali init`.
 # "~" and environment variables are expanded.
+# `alkali` flips onboarded to true after the first-run setup wizard.
+# onboarded = false
 
 [index]
   # Directories to index. Use one line per root in TOML like:
@@ -28,10 +30,10 @@
   skip_sensitive = true          # .env, keys, credentials, signatures
   skip_locked = true             # office/lock marker files
   pdf_ocr = true                 # OCR rasterized PDF pages
-  workers = 8                     # reserved for parallel extraction
+  workers = 8                     # parallel extraction workers
   ocr = true                      # Tesseract text from images
   ocr_images = false              # true = Tesseract every image; slower
-  ocr_screenshots = true          # keep screenshot text searchable
+  ocr_screenshots = false         # opt in for screenshot text
   ocr_languages = "eng"
   ocr_min_confidence = 55         # drop handwritten/blurred OCR text
   watch_interval = "5m"           # `alkali index --watch`
@@ -54,11 +56,11 @@
   context = 8192
   batch = 2048
   ubatch = 2048
-  parallel = 2
+  parallel = 0                    # 0 = auto from free VRAM
   # Vision soft-token budget: 70, 140, 280, 560, 1120.
   image_max_tokens = 280
   # MRL width: 768, 512, 256 or 128. Rebuild with --full after changing.
-  dim = 768
+  dim = 512
   auto_start = true
   startup_timeout = 90
   low_priority = true

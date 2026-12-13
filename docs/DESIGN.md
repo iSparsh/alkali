@@ -38,8 +38,8 @@ uploading files, replacing dsearch.
 The alternative is a pipeline: OCR/captioning/ASR → text embedding. That
 introduces three failure surfaces and loses non-textual similarity (a photo of a
 diagram, a sound, a video frame). EmbeddingGemma 2 puts all modalities into one
-768-d space, so one query vector is compared against every chunk regardless of
-modality.
+768-d space (truncated to 512 by default), so one query vector is compared
+against every chunk regardless of modality.
 
 Key model facts used by the implementation:
 
@@ -63,7 +63,8 @@ text and media and avoids a quality variable that is hard to measure.
 ## 4. Serving: global llama.cpp
 
 Alkali uses the system `llama`/`llama-server`; it does not vendor a clone.
-`parallel` controls server slots and client concurrency (default 2).
+`parallel` controls server slots and client concurrency (default 0, auto from
+free VRAM).
 `low_priority` wraps the server in nice; VRAM itself is not preemptible, so
 lower `parallel`/`gpu_layers` if the GPU is busy.
 
@@ -101,7 +102,8 @@ float32 vectors. Search mmaps the file and scans it.
 
 Why not a vector database:
 
-- 100k chunks × 768 × 4 B ≈ 300 MB; a SIMD brute-force scan is a few ms.
+- 100k chunks × 512 × 4 B ≈ 200 MB at the default width; a SIMD brute-force
+  scan is a few ms.
 - Exact results, no recall/latency tradeoff, no index-build lifecycle.
 - No external service to install or version.
 - The whole index is one SQLite file plus one binary blob; easy to inspect,

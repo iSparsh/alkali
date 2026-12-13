@@ -28,7 +28,7 @@ GUI yet.
                                  │
              ┌───────────────────▼───────────────────┐
              │ EmbeddingGemma 2 (llama.cpp, Q8_0)    │
-             │ one 768-d space: text, image, audio   │
+             │ one 512-d space: text, image, audio   │
              └───────────────────┬───────────────────┘
                                  │
         SQLite metadata + flat memory-mapped vectors + dedup hashes
@@ -46,7 +46,8 @@ GUI yet.
 
 [EmbeddingGemma 2](https://huggingface.co/google/embeddinggemma-2) is a 740M
 parameter open model (Apache 2.0) that maps text, code, images, audio and video
-into **one shared 768-dimensional space**. That is the property that makes
+into **one shared 512-dimensional space** (Matryoshka-truncated from the
+model's native 768). That is the property that makes
 "a dog on the beach" match a photo and "where they talk about sleep" match a
 recording without a pipeline of separate captioning, ASR and text models.
 
@@ -65,8 +66,8 @@ Alkali runs the **Q8_0** GGUF (295 MiB text + 530 MiB vision/audio projector).
 Q8 is used instead of a smaller quant because on a local corpus the model is not
 the bottleneck, and quantized vectors are only comparable when the whole index
 was built with the same file. The model supports Matryoshka truncation to
-512/256/128 dimensions; Alkali defaults to 768 for quality and supports
-`model.dim` for storage-constrained setups.
+512/256/128 dimensions; Alkali defaults to 512, which halves vector storage
+with little retrieval loss. Set `model.dim = 768` for maximum quality.
 
 Other models considered:
 
@@ -149,15 +150,15 @@ the eval set shows it is worth the cost.
   air is not embedded. Long audio/video is capped and sampled.
 - **Images** are visual-only by default; EXIF date/camera/GPS is parsed quickly
   and stored for time filtering. Set `ocr_images = true` for OCR.
-- MRL truncation is available via `model.dim` (256/512/768); int8/binary vector
-  storage is not implemented yet.
+- MRL truncation is available via `model.dim` (128/256/512/768); the default is
+  512. Int8/binary vector storage is not implemented yet.
 
 ### Why this index shape
 
-- **No ANN by default.** A 768-d float32 vector is 3 KiB. 100k chunks is about
-  300 MB and a SIMD scan is a few milliseconds. Exact brute force is simpler
+- **No ANN by default.** A 512-d float32 vector is 2 KiB. 100k chunks is about
+  200 MB and a SIMD scan is a few milliseconds. Exact brute force is simpler
   and better than HNSW at this scale. The scan is parallel and uses AVX2 via
-  `vek`; the measured dot product is **~75 ns** for 768 floats.
+  `vek`; the measured dot product is **~75 ns** for 768 floats (less at 512).
 - **SQLite + a flat vector file.** Metadata, chunks, hashes and timings live in
   SQLite. Vectors live in an append-only, 64-byte-aligned, memory-mapped file.
   There is no vector database to operate, and backtraces are inspectable.
@@ -258,10 +259,8 @@ git clone <this repo> alkali && cd alkali
 scripts/setup-llama.sh          # uses a global llama; --build only if absent
 scripts/install-engines.sh      # optional anydoc + pdf-inspector (MIT)
 go build -o bin/alkali ./cmd/alkali
-bin/alkali init                 # writes ~/.config/alkali/config.toml
-bin/alkali model install        # 825 MiB model + OCR data
+bin/alkali                      # first-run setup: folders, model, first index
 bin/alkali doctor               # checks engine, tools and model files
-bin/alkali index                # incremental; resumable
 bin/alkali search "last year tax return"
 ```
 
@@ -274,6 +273,7 @@ bin/alkali init --llama /path/to/llama
 ### Commands
 
 ```sh
+alkali setup                     # re-run the setup wizard
 alkali index                     # incremental scan
 alkali index --full              # wipe and rebuild (also compacts vectors)
 alkali index --ext .pdf,.docx    # subset, useful for a first pass
@@ -389,11 +389,11 @@ The generated config is at `~/.config/alkali/config.toml`; see
 | `index.pdf_ocr` | `true` | OCR rasterized PDF pages (scans, image-only pages). |
 | `index.ocr` | `true` | Tesseract text from images. |
 | `index.ocr_images` | `false` | OCR every image? Off by default; visual vectors + EXIF only. |
-| `index.ocr_screenshots` | `true` | OCR screenshot-named images only; safe middle ground. |
+| `index.ocr_screenshots` | `false` | OCR screenshot-named images only; opt in. |
 | `index.ocr_min_confidence` | 55 | Drop low-confidence OCR (handwriting, blur). |
 | `candidate.source` | `auto` | `auto` = dsearch ∪ walk; also `dsearch` or `walk`. |
-| `model.dim` | `768` | MRL: 128/256/512/768. Rebuild with `--full` to change. |
-| `model.parallel` | `2` | llama-server slots and embedding request concurrency. |
+| `model.dim` | `512` | MRL: 128/256/512/768. Rebuild with `--full` to change. |
+| `model.parallel` | `0` | llama-server slots; `0` auto-selects from free VRAM. |
 | `model.low_priority` | `true` | Run llama-server under nice so foreground work wins. |
 | `model.image_max_tokens` | 280 | Vision budget 70–1120; raise for diagrams/pages. |
 | `model.port` | `18080` | Avoids the common 8080. |
@@ -411,9 +411,9 @@ On the development machine (RTX 4060 Laptop 8 GB, i7-13700HX):
 
 - Model + projector resident: ~2.3 GB VRAM.
 - Query embedding: ~15–40 ms; total search p50 34–77 ms.
-- 768-float dot product: **75 ns** single-thread (`BenchmarkDot768`).
+- 768-float dot product: **75 ns** single-thread (`BenchmarkDot768`); 512 floats are faster.
 - Text indexing: 4–6 files/s; OCR images: ~0.4 files/s.
-- Storage: ~3 KiB per chunk (768-d float32). 7,434 chunks = 20.8 MiB.
+- Storage: ~2 KiB per chunk at the default 512-d float32 (3 KiB at 768-d).
 
 The vector scan is parallel across cores. At 100k chunks it is still a few
 milliseconds; at >1M chunks an ANN layer (HNSW/usearch) becomes worth adding.

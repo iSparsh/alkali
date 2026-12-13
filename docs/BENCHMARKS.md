@@ -49,7 +49,7 @@ Real corpus: 502 files / 7,434 chunks across Desktop, Documents and screenshots.
 | Documents text + PDFs (180 files, 2,482 chunks) | ~4.2 files/s |
 | Screenshots with OCR (17 files, 46 chunks) | ~0.4 files/s |
 | Exact-chunk reuse | 4.8% of chunk rows |
-| Storage | 20.8 MiB for 7,434 chunks (768-d f32) |
+| Storage | 20.8 MiB for 7,434 chunks (measured at 768-d f32; ~14 MiB at the 512-d default) |
 
 OCR is the slow path (Tesseract per image). Without OCR, images are ~0.3–0.7 s
 each.
@@ -113,7 +113,7 @@ Scanned PDFs still use raster + Tesseract + vision.
 ## Ingestion parallelism
 
 - File extraction workers: `index.workers` (default 8).
-- Embedding slots: `model.parallel` (default 2; 0 = auto from free VRAM,
+- Embedding slots: `model.parallel` (default 0 = auto from free VRAM,
   reserve 2 GiB, cap 4).
 - SQLite WAL still has one writer; a dedicated commit path serializes DB and
   vector writes. Workers only extract/embed and hand prepared chunks to it.

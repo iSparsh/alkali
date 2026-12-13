@@ -23,6 +23,17 @@ import (
 	"github.com/sparsh/alkali/internal/vecstore"
 )
 
+// ProgressInfo is a throttled snapshot of an indexing run.
+type ProgressInfo struct {
+	Done, Total              int
+	Indexed, Skipped, Failed int
+	Chunks                   int64
+	VectorBytes              int64
+	Rate                     float64
+	ETA                      time.Duration
+	Path                     string
+}
+
 // Options controls one indexing run.
 type Options struct {
 	Source string
@@ -33,6 +44,8 @@ type Options struct {
 	Exts   []string // hard extension filter, e.g. .pdf
 	Paths  []string // only these absolute paths (substring match)
 	DryRun bool
+	// Progress receives throttled ingestion snapshots. It may be nil.
+	Progress func(ProgressInfo)
 }
 
 // Stats summarizes an indexing run.
@@ -52,17 +65,18 @@ type Stats struct {
 }
 
 type indexer struct {
-	cfg      *config.Config
-	db       *store.DB
-	client   *embed.Client
-	writer   *vecstore.Writer
-	out      io.Writer
-	stats    *Stats
-	statsMu  sync.Mutex
-	dbMu     sync.Mutex
-	outMu    sync.Mutex
-	start    time.Time
-	lastLine time.Time
+	cfg        *config.Config
+	db         *store.DB
+	client     *embed.Client
+	writer     *vecstore.Writer
+	out        io.Writer
+	stats      *Stats
+	statsMu    sync.Mutex
+	dbMu       sync.Mutex
+	outMu      sync.Mutex
+	start      time.Time
+	lastLine   time.Time
+	onProgress func(ProgressInfo)
 }
 
 // Run indexes the configured corpus. It is resumable: files whose mtime and
@@ -244,7 +258,7 @@ func Run(ctx context.Context, cfg *config.Config, opts Options, out io.Writer) (
 	}
 	defer writer.Close()
 
-	ix := &indexer{cfg: cfg, db: db, client: client, writer: writer, out: out, stats: stats, start: time.Now()}
+	ix := &indexer{cfg: cfg, db: db, client: client, writer: writer, out: out, stats: stats, start: time.Now(), onProgress: opts.Progress}
 	if out != nil {
 		fmt.Fprintf(out, "Indexing %d of %d files (%d unchanged, %d deleted, %d kinds).\n",
 			len(work), len(files), stats.Skipped, stats.Deleted, len(stats.Kinds))
@@ -611,12 +625,16 @@ func partHash(p extract.Part) string {
 }
 
 func (ix *indexer) progress(done, total int, src extract.Source) {
-	if ix.out == nil {
+	if ix.onProgress == nil && ix.out == nil {
 		return
 	}
 	now := time.Now()
 	ix.statsMu.Lock()
-	if now.Sub(ix.lastLine) < 2*time.Second && done != total {
+	throttle := 2 * time.Second
+	if ix.onProgress != nil {
+		throttle = 200 * time.Millisecond
+	}
+	if now.Sub(ix.lastLine) < throttle && done != total {
 		ix.statsMu.Unlock()
 		return
 	}
@@ -626,7 +644,22 @@ func (ix *indexer) progress(done, total int, src extract.Source) {
 	ix.stats.VectorBytes = ix.writer.Offset()
 	chunks := ix.stats.Chunks
 	vectorBytes := ix.stats.VectorBytes
+	indexed, skipped, failed := ix.stats.Indexed, ix.stats.Skipped, ix.stats.Failed
 	ix.statsMu.Unlock()
+	eta := time.Duration(0)
+	if done > 0 && done < total {
+		eta = time.Duration(float64(total-done)/rate) * time.Second
+	}
+	if ix.onProgress != nil {
+		// Workers report concurrently, so serialize the callback.
+		ix.outMu.Lock()
+		ix.onProgress(ProgressInfo{
+			Done: done, Total: total, Indexed: indexed, Skipped: skipped, Failed: failed,
+			Chunks: chunks, VectorBytes: vectorBytes, Rate: rate, ETA: eta, Path: src.Rel,
+		})
+		ix.outMu.Unlock()
+		return
+	}
 	prefix := "\r"
 	if f, ok := ix.out.(*os.File); ok {
 		if st, err := f.Stat(); err == nil && st.Mode()&os.ModeCharDevice == 0 {

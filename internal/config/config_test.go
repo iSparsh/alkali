@@ -13,8 +13,14 @@ func TestDefaultValid(t *testing.T) {
 	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Model.Dim != EmbeddingDim {
+	if cfg.Model.Dim != DefaultDim {
 		t.Fatalf("dim = %d", cfg.Model.Dim)
+	}
+	if cfg.Model.Parallel != 0 {
+		t.Fatalf("parallel = %d, want auto (0)", cfg.Model.Parallel)
+	}
+	if cfg.Index.OCRImages || cfg.Index.OCRScreenshots {
+		t.Fatal("image OCR should be opt-in")
 	}
 	if cfg.Search.ChunkTopK == 0 || cfg.Chunk.TextChars == 0 {
 		t.Fatal("defaults not applied")

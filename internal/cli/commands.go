@@ -503,3 +503,13 @@ func parseDateFlag(s string) (time.Time, error) {
 	}
 	return time.Time{}, fmt.Errorf("cannot parse date %q", s)
 }
+
+func newSetupCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "setup",
+		Short: "Run the first-time setup wizard again",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runOnboard(cmd, true)
+		},
+	}
+}
