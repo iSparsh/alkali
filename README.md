@@ -4,13 +4,14 @@ Local, multimodal semantic search for the files already on your machine.
 Ask for *"last year's tax return"* or *"the diffusion final report"* and get
 the file, the page, or the moment in an audio/video file.
 
-Alkali is the intelligence layer, not a UI. It builds a semantic index over
-text, PDFs, images, audio and video, and fuses it with the keyword index that
-[dsearch](https://github.com/duxlabs-dev/dux-search) already maintains.
+Alkali is the intelligence layer. It builds a semantic index over text, PDFs,
+images, audio and video, and fuses it with the keyword index that
+[dsearch](https://github.com/duxlabs-dev/dux-search) already maintains. The
+CLI, HTTP API and Quickshell window are separate clients.
 
 **Status:** working core (Linux). Text, PDF, image, OCR, audio and video paths
-are implemented, tested, and measured on a real home directory. There is no
-GUI yet.
+are implemented, tested, and measured on a real home directory. The CLI, local
+HTTP API, and a Quickshell search/preview window are working.
 
 ---
 
@@ -284,6 +285,7 @@ alkali search "diffusion final report"
 alkali search "dog on a beach" --type image
 alkali search "budget spreadsheet" --ext xlsx --limit 5
 alkali search "last year tax return" --after 2025-01-01 --before 2027-01-01
+alkali search "diffusion final report" --min-confidence 0.6
 alkali index --code                # opt in before code search
 alkali search "code: retry with backoff" --debug
 
@@ -311,7 +313,10 @@ channel ranks, and per-stage timings.
 
 ### HTTP API
 
-`alkali serve` exposes the same core to a GUI or another client:
+`alkali serve` exposes the same core to a GUI or another client. The Quickshell
+GUI is just one client: point `alkali gui --ui /path/to/config` at another
+Quickshell config, or run `alkali serve` and use any HTTP client. The GUI
+process receives `ALKALI_API_URL` and `ALKALI_API_TOKEN`.
 
 ```sh
 alkali serve --addr 127.0.0.1:18081
@@ -348,21 +353,13 @@ window in [`ui/`](ui/). The API and QML layers stay separate; the window only
 speaks HTTP/JSON.
 
 ```sh
-git submodule update --init --recursive   # fetch dux-qml-common
 alkali gui
 ```
 
-The QML layer imports `dux-qml-common` (DCommon), the MIT-licensed shared
-library used by Dux Shell, Dux Files and other Dux apps. It is a normal
-`FloatingWindow`, not a layer-shell overlay. On Hyprland, add a DMS-managed
-window rule once:
-
-```sh
-dms config windowrules add hyprland \
-  '{"name":"Alkali","enabled":true,"matchCriteria":{"appId":"^(dev\\.alkali\\.shell)$"},"actions":{"openFloating":true,"sizeWidth":"1080","sizeHeight":"720"}}'
-```
-
-See [`ui/README.md`](ui/README.md) for the UI notes and removal command.
+The UI is plain QtQuick with its own theme and components. It does not depend
+on DMS, Dux Shell or `dux-qml-common`. It is a layer-shell `PanelWindow`
+overlay, like a launcher, so it does not tile and needs no compositor window
+rule. Press Escape or the close button to quit.
 
 ---
 
@@ -462,6 +459,7 @@ The generated config is at `~/.config/alkali/config.toml`; see
 | `model.image_max_tokens` | 280 | Vision budget 70–1120; raise for diagrams/pages. |
 | `model.port` | `18080` | Avoids the common 8080. |
 | `search.chunk_top_k` | 200 | Chunk candidates before file aggregation. |
+| `search.min_confidence` | `0.5` | Drop results below this 0..1 confidence. `0` disables filtering. |
 | `search.rrf_k` | 60 | Reciprocal-rank-fusion constant. |
 | `search.lexical_weight` | 0.65 | dsearch channel weight. |
 | `extract.office_engine` | `auto` | anydoc when installed, native fallback. |
@@ -514,11 +512,11 @@ respective paths.
   match. A small cross-encoder is the next quality lever.
 - Near-duplicate images (slightly different screenshots) are embedded
   separately; only exact byte duplicates share a vector.
-- No GUI/HTTP API yet. The CLI and Go packages are the core.
+- The GUI is an early search/preview window; setup and index progress are still CLI-driven.
 
 ## Roadmap
 
-1. HTTP/JSON API and a thin UI.
+1. GUI setup, folder/file-type selection, and index progress.
 2. Reranker (small cross-encoder or EmbeddingGemma-based) for top-1 precision.
 3. Perceptual-hash dedup for screenshots and video frames.
 4. EXIF/creation-date metadata in the time channel.
