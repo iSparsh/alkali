@@ -714,7 +714,10 @@ install_models() {
     info "Downloading both model files in parallel"
     "$WGET" --show-progress -O "$tmp_text" "$url_text" & local p1=$!
     "$WGET" --show-progress -O "$tmp_mm" "$url_mm" & local p2=$!
-    if ! wait "$p1" || ! wait "$p2"; then
+    local r1=0 r2=0
+    wait "$p1" || r1=$?
+    wait "$p2" || r2=$?
+    if [ "$r1" -ne 0 ] || [ "$r2" -ne 0 ]; then
       err "model download failed"
       MODEL_MISSING=1
       return 1
@@ -771,6 +774,7 @@ configure_keybind() {
   [ "$NO_KEYBIND" = 1 ] && return 0
   [ "$NO_GUI" = 1 ] && return 0
   command -v dms >/dev/null 2>&1 || return 0
+  pgrep -x dms >/dev/null 2>&1 || return 0
   command -v quickshell >/dev/null 2>&1 || return 0
   dms keybinds show hyprland >/dev/null 2>&1 || return 0
   if ! confirm "Set $KEYBIND to launch Alkali in DMS?" y; then
