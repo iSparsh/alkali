@@ -6,7 +6,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
-import Qt5Compat.GraphicalEffects
+import QtQuick.Effects
 import Quickshell
 import Quickshell.Wayland
 
@@ -300,6 +300,15 @@ ShellRoot {
             gradient: Gradient {
                 GradientStop { position: 0; color: "#1a1a1a" }
                 GradientStop { position: 1; color: "#101010" }
+            }
+            layer.enabled: true
+            layer.effect: MultiEffect {
+                shadowEnabled: true
+                shadowBlur: 0.8
+                shadowColor: "#cc000000"
+                shadowVerticalOffset: 8
+                shadowHorizontalOffset: 0
+                autoPaddingEnabled: true
             }
 
             Rectangle {
