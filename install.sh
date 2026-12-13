@@ -21,7 +21,6 @@ fi
 
 set -Eeuo pipefail
 
-APP="alkali"
 REPO_URL="${ALKALI_REPO_URL:-https://github.com/iSparsh/alkali.git}"
 REF="${ALKALI_REF:-main}"
 PREFIX="${ALKALI_PREFIX:-$HOME/.local}"
@@ -119,11 +118,11 @@ done
 BIN_DIR="$PREFIX/bin"
 
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
-  C_RESET=$'\033[0m'; C_BOLD=$'\033[1m'; C_DIM=$'\033[2m'
+  C_RESET=$'\033[0m'; C_BOLD=$'\033[1m'
   C_CYAN=$'\033[36m'; C_GREEN=$'\033[32m'; C_YELLOW=$'\033[33m'
   C_RED=$'\033[31m'; C_MAGENTA=$'\033[35m'
 else
-  C_RESET=""; C_BOLD=""; C_DIM=""; C_CYAN=""; C_GREEN=""; C_YELLOW=""; C_RED=""; C_MAGENTA=""
+  C_RESET=""; C_BOLD=""; C_CYAN=""; C_GREEN=""; C_YELLOW=""; C_RED=""; C_MAGENTA=""
 fi
 
 say() { printf '%s\n' "$*"; }
@@ -404,7 +403,7 @@ setup_gum() {
   [ "$ASSUME_YES" = 1 ] && [ "$INSTALL_GUM" != 1 ] && return
   [ -z "$CURL$WGET" ] && return
 
-  local arch api url dir
+  local arch api url
   case "$(uname -m)" in
     x86_64|amd64) arch="x86_64" ;;
     aarch64|arm64) arch="arm64" ;;
