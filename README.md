@@ -278,7 +278,7 @@ alkali index                     # incremental scan
 alkali index --full              # wipe and rebuild (also compacts vectors)
 alkali index --ext .pdf,.docx    # subset, useful for a first pass
 alkali index --dry-run --json    # see counts before work
-alkali index --watch             # rescan on an interval
+alkali watch             # rescan on an interval
 
 alkali search "diffusion final report"
 alkali search "dog on a beach" --type image

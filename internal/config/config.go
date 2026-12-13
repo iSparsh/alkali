@@ -99,7 +99,7 @@ type IndexConfig struct {
 	// OCRScreenshots runs Tesseract only for screenshot-like paths; this keeps
 	// screenshot text searchable without OCRing a photo library.
 	OCRScreenshots bool `toml:"ocr_screenshots"`
-	// WatchInterval is how often `alkali index --watch` rescans, e.g. "5m".
+	// WatchInterval is how often `alkali watch` rescans, e.g. "5m".
 	WatchInterval string `toml:"watch_interval"`
 	// FaceDetect is reserved for future use.
 	FaceDetect bool `toml:"face_detect"`

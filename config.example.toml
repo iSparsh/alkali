@@ -36,7 +36,7 @@
   ocr_screenshots = false         # opt in for screenshot text
   ocr_languages = "eng"
   ocr_min_confidence = 55         # drop handwritten/blurred OCR text
-  watch_interval = "5m"           # `alkali index --watch`
+  watch_interval = "5m"           # `alkali watch`
   face_detect = false             # reserved
 
 [candidate]
