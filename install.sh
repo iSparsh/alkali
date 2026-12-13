@@ -403,12 +403,12 @@ ensure_dir() {
 
 setup_gum() {
   if [ "$DRY_RUN" = 1 ]; then return 0; fi
+  [ "$NO_GUM" = 1 ] && return
   if command -v gum >/dev/null 2>&1; then
     GUM_BIN="$(command -v gum)"
     ok "Using gum: $GUM_BIN"
     return
   fi
-  [ "$NO_GUM" = 1 ] && return
   [ "$ASSUME_YES" = 1 ] && [ "$INSTALL_GUM" != 1 ] && return
   [ -z "$CURL$WGET" ] && return
 
