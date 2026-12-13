@@ -507,13 +507,13 @@ install_llama() {
   local build_pkgs=()
   read -r -a build_pkgs <<<"$(pkg_name base) $(pkg_name cmake) $(pkg_name pkgconfig) $(pkg_name curl-dev) $(pkg_name git)"
   pkg_install "${build_pkgs[@]}"
-  local script="$SRC_DIR/scripts/setup-llama.sh"
-  [ -x "$script" ] || die "missing $script"
   if [ "$DRY_RUN" = 1 ]; then
-    say "  + $script --build"
+    say "  + $SRC_DIR/scripts/setup-llama.sh --build"
     LLAMA_BIN="$DATA_DIR/src/llama.cpp/build/bin/llama-server"
     return 0
   fi
+  local script="$SRC_DIR/scripts/setup-llama.sh"
+  [ -x "$script" ] || die "missing $script"
   if ! LLAMA_SRC="${LLAMA_SRC:-$DATA_DIR/src/llama.cpp}" JOBS="${JOBS:-$(nproc 2>/dev/null || echo 4)}" "$script" --build; then
     warn "llama.cpp build failed"
     LLAMA_MISSING=1
