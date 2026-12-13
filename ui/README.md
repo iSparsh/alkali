@@ -25,9 +25,10 @@ WlrLayershell.exclusiveZone: -1
 WlrLayershell.keyboardFocus: WlrKeyboardFocus.OnDemand
 ```
 
-The overlay is full-screen and transparent, with a centered 675×450 card and
-sharp 4–8 px corners. Keyboard focus is on demand: opening the window does not
-steal typing from other apps. Click the search field to focus it. `mask` limits input to the card, so clicks outside pass
+The overlay is full-screen and transparent, with a centered 675×450 card. The
+outer card frame is rounded at 16 px, while the inner controls stay sharp
+(4–8 px). Keyboard focus is on demand: opening the window does not steal typing
+from other apps. Click the search field to focus it. `mask` limits input to the card, so clicks outside pass
 through to the desktop. No compositor window rule is required.
 
 If you prefer a normal movable toplevel later, replace `PanelWindow` with

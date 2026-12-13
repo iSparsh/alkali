@@ -6,7 +6,6 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
-import QtQuick.Effects
 import Quickshell
 import Quickshell.Wayland
 
@@ -270,63 +269,48 @@ ShellRoot {
             right: true
         }
         mask: Region {
-            item: card
+            item: cardFrame
         }
 
         Rectangle {
             anchors.fill: parent
-            color: "#66000000"
+            color: "#99000000"
         }
 
         Rectangle {
             anchors.centerIn: parent
-            anchors.verticalCenterOffset: 4
-            width: card.width + 6
-            height: card.height + 8
-            radius: 12
+            anchors.verticalCenterOffset: 6
+            width: cardFrame.width + 6
+            height: cardFrame.height + 8
+            radius: 16
             color: "#000000"
-            opacity: 0.45
+            opacity: 0.5
+            antialiasing: true
         }
 
         Rectangle {
-            id: card
+            id: cardFrame
 
             anchors.centerIn: parent
             width: Math.min(parent.width - 40, 675)
             height: Math.min(parent.height - 40, 450)
-            radius: 8
-            border.width: 1
-            border.color: "#2a2a2a"
-            gradient: Gradient {
-                GradientStop { position: 0; color: "#1a1a1a" }
-                GradientStop { position: 1; color: "#101010" }
-            }
-            layer.enabled: true
-            layer.effect: MultiEffect {
-                shadowEnabled: true
-                shadowBlur: 0.8
-                shadowColor: "#cc000000"
-                shadowVerticalOffset: 8
-                shadowHorizontalOffset: 0
-                autoPaddingEnabled: true
-            }
+            radius: 16
+            color: "#3a3a3a"
+            antialiasing: true
 
             Rectangle {
-                anchors.top: parent.top
-                anchors.left: parent.left
-                anchors.right: parent.right
-                height: 1
-                color: "#2affffff"
-            }
-            Rectangle {
-                anchors.bottom: parent.bottom
-                anchors.left: parent.left
-                anchors.right: parent.right
-                height: 1
-                color: "#66000000"
-            }
+                id: card
 
-            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 1
+                radius: 15
+                antialiasing: true
+                gradient: Gradient {
+                    GradientStop { position: 0; color: "#1a1a1a" }
+                    GradientStop { position: 1; color: "#101010" }
+                }
+
+                ColumnLayout {
                 anchors.fill: parent
                 anchors.margins: 12
                 spacing: pal.gap
@@ -383,14 +367,6 @@ ShellRoot {
                     gradient: Gradient {
                         GradientStop { position: 0; color: "#202020" }
                         GradientStop { position: 1; color: "#181818" }
-                    }
-
-                    Rectangle {
-                        anchors.top: parent.top
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        height: 1
-                        color: "#18ffffff"
                     }
 
                     Rectangle {
@@ -642,14 +618,6 @@ ShellRoot {
                             GradientStop { position: 1; color: "#1a1a1a" }
                         }
 
-                        Rectangle {
-                            anchors.top: parent.top
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            height: 1
-                            color: "#18ffffff"
-                        }
-
                         ColumnLayout {
                             anchors.fill: parent
                             anchors.margins: 10
@@ -807,6 +775,7 @@ ShellRoot {
                     }
                 }
             }
+        }
         }
     }
 }
